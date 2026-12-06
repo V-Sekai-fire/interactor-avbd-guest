@@ -1,0 +1,6 @@
+ir/
+*.o
+*.elf
+bench
+.lake/
+result*
