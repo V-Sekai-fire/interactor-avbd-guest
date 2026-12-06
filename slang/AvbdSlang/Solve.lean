@@ -147,7 +147,8 @@ def comp (e : E) (k : Nat) : E := mem e (match k with | 0 => "x" | 1 => "y" | _ 
 
 /-- Stamps one row (linear Jacobian jl, angular ja, stiffness k, force fr) into the system. -/
 def stamp (jl ja k fr : E) : List SlangStmt :=
-  let acc (n : String) (x : E) : SlangStmt := set (v n) (v n + k * x)
+  -- Fused (one rounding, the same on every IEEE target): the accumulation is most of the primal's work.
+  let acc (n : String) (x : E) : SlangStmt := set (v n) (call "fma" [k, x, v n])
   [ acc "l00" (comp jl 0 * comp jl 0), acc "l10" (comp jl 1 * comp jl 0), acc "l11" (comp jl 1 * comp jl 1)
   , acc "l20" (comp jl 2 * comp jl 0), acc "l21" (comp jl 2 * comp jl 1), acc "l22" (comp jl 2 * comp jl 2)
   , acc "a00" (comp ja 0 * comp ja 0), acc "a10" (comp ja 1 * comp ja 0), acc "a11" (comp ja 1 * comp ja 1)
