@@ -12,7 +12,9 @@ two positions' difference), so float holds them.
 
 Buffers: `request` 16 floats per contact (a, b, normal from b to a, xA − pa, xB − pb, pa − pb, 0), `oldRange`
 (first, count) of last step's contacts per request, `rotation` a float4 (w, x, y, z) per body, `old` and `out`
-46-float contact records, `params` (margin, penalty min, penalty max, alpha, gamma, friction, squared match radius).
+46-float contact records, `params` (margin, penalty min, penalty max, alpha, gamma, friction, squared match radius,
+cube bound, half extent, the floor's top less its centre). `sizes` holds the pair requests and the cube count; the
+floor pass appends its requests and leaves the total in sizes[0].
 -/
 
 namespace AvbdSlang
@@ -29,6 +31,42 @@ def rotateFn (name : String) (inverse : Bool) : SlangFunctionDecl :=
       , let1 F3 "tq" (cross (v "uq") (v "p") * f 2.0)
       , .retExpr (v "p" + v "tq" * qw (v "q") + cross (v "uq") (v "tq")) ] }
 
+/-- The floor narrowphase, before the records: each cube's corners below the margin over the floor plane y = 0, at
+    most four in corner order, appended as requests after the pair requests Lean queued, each matched against the
+    cube's floor contacts of last step (`oldFloor`, first and count per cube). `floorIn` holds per cube its position
+    less the floor's (x, y, z) and its height. -/
+def floorPass : List SlangStmt :=
+  let req (i : E) : E := .index (v "request") i
+  let half := param 8
+  let axis (bit : E) : E := sel (eq bit (u 0)) half (-half)
+  [ let1 U "nreq" (call "int" [.index (v "sizes") (u 0)])
+  , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 1)])
+      [ let1 F4 "fin" (.index (v "floorIn") (v "i"))
+      , let1 F4 "qc" (.index (v "rotation") (v "i"))
+      , let1 U "first" (v "nreq")
+      , let1 U "added" (u 0)
+      , .ifThen (lt (mem (v "fin") "w" - param 7) (param 0))
+          [ .forCount "k" (u 0) (u 8)
+              [ let1 F3 "corner" (call "float3" [axis (.bin "&" (v "k") (u 1)), axis (.bin "&" (.bin ">>" (v "k") (u 1)) (u 1)),
+                  axis (.bin ">>" (v "k") (u 2))])
+              , let1 F3 "off" (call "rotate" [v "qc", v "corner"])
+              , .ifThen (andE (lt (mem (v "fin") "w" + mem (v "off") "y") (param 0)) (lt (v "added") (u 4)))
+                  ([ let1 U "wq" (v "nreq" * u 16)
+                   , set (req (v "wq")) (call "float" [call "int" [.index (v "sizes") (u 1)]])
+                   , set (req (v "wq" + u 1)) (call "float" [v "i"]) ]
+                   ++ st3 req (v "wq" + u 2) (call "float3" [f 0.0, f (-1.0), f 0.0])
+                   ++ st3 req (v "wq" + u 5) (call "float3" [mem (v "off") "x" + mem (v "fin") "x", param 9,
+                        mem (v "off") "z" + mem (v "fin") "z"])
+                   ++ st3 req (v "wq" + u 8) (v "off")
+                   ++ st3 req (v "wq" + u 11) (-(call "float3" [mem (v "fin") "x", mem (v "fin") "y", mem (v "fin") "z"]))
+                   ++ [ set (req (v "wq" + u 14)) (f 0.0), set (req (v "wq" + u 15)) (f 0.0)
+                      , set (.index (v "oldRange") (v "nreq" * u 2)) (.index (v "oldFloor") (v "i" * u 2))
+                      , set (.index (v "oldRange") (v "nreq" * u 2 + u 1)) (.index (v "oldFloor") (v "i" * u 2 + u 1))
+                      , set (v "nreq") (v "nreq" + u 1), set (v "added") (v "added" + u 1) ]) [] ] ] []
+      , set (.index (v "floorOut") (v "i" * u 2)) (v "first")
+      , set (.index (v "floorOut") (v "i" * u 2 + u 1)) (v "added") ]
+  , set (.index (v "sizes") (u 0)) (v "nreq") ]
+
 def buildFn : SlangFunctionDecl :=
   let ro := v "ro"
   let wr3 (k : Nat) (x : E) := st3 (fun i => .index (v "out") i) (v "w" + u k) x
@@ -37,7 +75,7 @@ def buildFn : SlangFunctionDecl :=
   let clampP (x : E) : E := call "max" [param 1, call "min" [param 2, x * param 4]]
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
-    body := [ .forCount "r" (u 0) (call "int" [.index (v "sizes") (u 0)]) (
+    body := floorPass ++ [ .forCount "r" (u 0) (call "int" [.index (v "sizes") (u 0)]) (
       [ let1 U "ro" (v "r" * u 16)
       , let1 U "a" (call "int" [.index (v "request") ro])
       , let1 U "b" (call "int" [.index (v "request") (ro + u 1)])
@@ -85,8 +123,9 @@ def buildFn : SlangFunctionDecl :=
       ++ wr3 37 (cross (v "rBw") (v "n")) ++ wr3 40 (cross (v "rBw") (v "t1")) ++ wr3 43 (cross (v "rBw") (v "t2"))) ] }
 
 def contactsModule : SlangShaderModule :=
-  { globals := [ bnd 0 "request" (.roBuf F), bnd 1 "oldRange" (.roBuf U), bnd 2 "rotation" (.roBuf F4),
-                 bnd 3 "old" (.roBuf F), bnd 4 "out" (.rwBuf F), bnd 5 "sizes" (.roBuf U), bnd 6 "params" (.roBuf F) ]
+  { globals := [ bnd 0 "request" (.rwBuf F), bnd 1 "oldRange" (.rwBuf U), bnd 2 "rotation" (.roBuf F4),
+                 bnd 3 "old" (.roBuf F), bnd 4 "out" (.rwBuf F), bnd 5 "sizes" (.rwBuf U), bnd 6 "params" (.roBuf F),
+                 bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U) ]
     functions := [rotateFn "rotate" false, rotateFn "rotateInverse" true, buildFn] }
 
 end AvbdSlang

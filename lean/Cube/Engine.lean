@@ -191,6 +191,8 @@ structure World where
   kernel : Bool := true
   /-- Last step's contact records, 46 floats each as float bytes: they stay float between the kernels. -/
   records : ByteArray := ByteArray.empty
+  /-- Last step's floor contacts per cube, (first, count) as int32 bytes, which the contact kernel matches against. -/
+  floorRanges : ByteArray := ByteArray.empty
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -254,7 +256,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty
   return world
 
 /-! ## Contacts -/
@@ -279,15 +281,17 @@ def REQUEST : Nat := 13
 
 @[extern "cube_float_prefix"] opaque floatPrefix (s : @& FloatArray) (n capacity : USize) : FloatArray
 
-@[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old : @& ByteArray)
-  (count oldContacts requests : USize) (params : @& FloatArray) : ByteArray
+/-- The contact kernel: the floor narrowphase (appending its contacts after the pair requests), then every record.
+    Returns the records and each cube's floor contacts (first, count). -/
+@[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old oldFloor : @& ByteArray)
+  (count oldContacts requests : USize) (params : @& FloatArray) : ByteArray × ByteArray
 
 /-- The records as doubles after the body state, for the oracle, and back. -/
 @[extern "cube_append_records"] opaque appendRecords (s : FloatArray) (records : @& ByteArray) : FloatArray
 @[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
 def contactParams (margin penaltyMin : Float) : FloatArray :=
-  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5]⟩
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF]⟩
 
 /-- A manifold's sorted entry: key in the high bits, first contact and count below. Built in UInt64, since a Nat
     shift by 32 goes through GMP. -/
@@ -312,54 +316,6 @@ structure Gen where
   contacts : Nat
   /-- Island union-find parents, carried here so the sweep returns one object rather than a pair. -/
   parent : Array Nat
-
-/-- Corner k of the cube in its own frame, one axis: + for bit 0 of the axis's digit, − for 1. -/
-@[inline] def cornerAxis (bit : Bool) : Float := if bit then -HALF else HALF
-
-/-- Corners k.. of cube i below the margin, at most four, queued as floor requests. Recursion with scalar arguments
-    rather than a `for` over mutable state, which boxes that state every pass. -/
-partial def floorCorners (margin : Float) (floor i : Nat) (px py pz qw qx qy qz : Float) (oldFirst oldCount k : Nat)
-    (s : FloatArray) (added : Nat) : FloatArray :=
-  if k >= 8 then s else
-  let vx := cornerAxis (k % 2 != 0)
-  let vy := cornerAxis ((k / 2) % 2 != 0)
-  let vz := cornerAxis (k / 4 != 0)
-  let tx := (qy * vz - qz * vy) * F_2_0
-  let ty := (qz * vx - qx * vz) * F_2_0
-  let tz := (qx * vy - qy * vx) * F_2_0
-  let cx := px + ((vx + tx * qw) + (qy * tz - qz * ty))
-  let cy := py + ((vy + ty * qw) + (qz * tx - qx * tz))
-  let cz := pz + ((vz + tz * qw) + (qx * ty - qy * tx))
-  if cy < margin && added < 4 then
-    floorCorners margin floor i px py pz qw qx qy qz oldFirst oldCount (k + 1)
-      (pushRequest s floor i F_0_0 F_1_0 F_0_0 cx F_0_0 cz cx cy cz oldFirst oldCount) (added + 1)
-  else floorCorners margin floor i px py pz qw qx qy qz oldFirst oldCount (k + 1) s added
-
-/-- Contacts of cube i with the floor plane y = 0: its corners below the margin, at most four. Scalar locals only, so the
-    corner loop allocates nothing; the rotation keeps `rotate`'s order of operations. -/
-def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
-  let ⟨s0, manifolds0, contacts0, parent0⟩ := g
-  let ob := i * BS
-  let px := s0.get! ob
-  let py := s0.get! (ob + 1)
-  let pz := s0.get! (ob + 2)
-  if py - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
-  let qw := s0.get! (ob + 3)
-  let qx := s0.get! (ob + 4)
-  let qy := s0.get! (ob + 5)
-  let qz := s0.get! (ob + 6)
-  let floor := w.count
-  -- Floor manifolds key below every pair, so the floor pass (in body order) appends them already sorted.
-  let key := i
-  let found := findManifold w.manifolds key 0 w.manifolds.size
-  let oldFirst := (found >>> 4) % 268435456
-  let oldCount := found % 16
-  let first := contacts0
-  let n0 := s0.size
-  let s := floorCorners w.margin floor i px py pz qw qx qy qz oldFirst oldCount 0 s0 0
-  let added := (s.size - n0) / REQUEST
-  let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
-  return ⟨s, manifolds, contacts0 + added, parent0⟩
 
 /-- Clip a polygon of (u, v, depth) points to u * sign <= HALF on component k (0 = u, 1 = v). -/
 def clip (poly : Array V3) (k : Nat) (sign : Float) : Array V3 := Id.run do
@@ -807,23 +763,21 @@ def step (w : World) : World := Id.run do
   let order := sortOrder ns w.order
   let old := w
   let mut g : Gen := ⟨ns, Array.emptyWithCapacity (count * 2), 0, Array.range count⟩
-  for i in [0:count] do
-    g := floorContacts old g i
   let reach := F_2_0 * BOUND + w.margin
   for ia in [0:count] do
     g := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g
   let parent := g.parent
   let island := (Array.range count).map (fun i => unionFind parent i)
-  let contacts := g.contacts
   let manifolds := sortManifolds g.manifolds
-  let records := buildContacts g.s w.records count.toUSize w.contacts.toUSize contacts.toUSize
-    (contactParams w.margin w.penaltyMin)
+  let (records, floorRanges) := buildContacts g.s w.records w.floorRanges count.toUSize w.contacts.toUSize
+    g.contacts.toUSize (contactParams w.margin w.penaltyMin)
+  let contacts := records.size / (CS * 4)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
     -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
     let (s, records) := avbdSolve g.s records count.toUSize contacts.toUSize w.iterations.toUSize
       (kernelParams w.beta w.gravity)
-    return { w with s, records, contacts, order, manifolds, island, contactsLastStep := contacts }
+    return { w with s, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
   -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
   let mut s := appendRecords (floatPrefix g.s bodyEnd.toUSize bodyEnd.toUSize) records
   s := forRange (beginStep w.gravity) 0 count s
@@ -853,7 +807,7 @@ def step (w : World) : World := Id.run do
     if !movedAQuantum before s count then break
   s := forRange endStep 0 count s
   let records := recordsOf s bodyEnd.toUSize (contacts * CS).toUSize
-  return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, contacts, order, manifolds, island, contactsLastStep := contacts }
+  return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
 
 /-! ## Ops and output -/
 

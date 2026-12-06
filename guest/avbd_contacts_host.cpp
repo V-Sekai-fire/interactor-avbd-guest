@@ -26,15 +26,19 @@ template <typename T> struct Grow {
 	}
 };
 Grow<float> request, rotation, params;
-Grow<int32_t> range, sizes;
+Grow<int32_t> range, sizes, oldFloorEmpty;
+Grow<float> floorIn;
 }
 
-extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, size_t count, size_t oldContacts,
-		size_t requests, b_lean_obj_arg paramArray) {
+// Returns (records, floor ranges): the kernel appends the floor contacts after Lean's pair requests, and reports each
+// cube's floor contacts (first, count) for the next step's match.
+extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, b_lean_obj_arg oldFloor,
+		size_t count, size_t oldContacts, size_t requests, b_lean_obj_arg paramArray) {
 	const double *d = lean_float_array_cptr(state);
 	const size_t bodyEnd = (count + 1) * BODY;
-	request.resize(requests * KREQUEST + 1);
-	range.resize(requests * 2 + 1);
+	const size_t most = requests + 4 * count;
+	request.resize(most * KREQUEST + 1);
+	range.resize(most * 2 + 1);
 	for (size_t r = 0; r < requests; r++) {
 		const double *q = d + bodyEnd + r * REQUEST;
 		size_t a = size_t(q[0]), b = size_t(q[1]);
@@ -54,21 +58,44 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
 		for (int j = 0; j < 4; j++) rotation.ptr[i * 4 + j] = float(d[i * BODY + 3 + j]);
+	// Per cube: its position less the floor's (a small difference, so float holds it) and its height.
+	const double *fl = d + count * BODY;
+	floorIn.resize(count * 4 + 1);
+	for (size_t i = 0; i < count; i++) {
+		for (int j = 0; j < 3; j++) floorIn.ptr[i * 4 + j] = float(d[i * BODY + j] - fl[j]);
+		floorIn.ptr[i * 4 + 3] = float(d[i * BODY + 1]);
+	}
+	const int32_t *oldF;
+	if (lean_sarray_size(oldFloor) >= count * 2 * sizeof(int32_t)) {
+		oldF = reinterpret_cast<const int32_t *>(lean_sarray_cptr(oldFloor));
+	} else {
+		oldFloorEmpty.resize(count * 2 + 1);
+		for (size_t i = 0; i < count * 2; i++) oldFloorEmpty.ptr[i] = 0;
+		oldF = oldFloorEmpty.ptr;
+	}
+	lean_object *floors = lean_alloc_sarray(1, count * 2 * sizeof(int32_t), count * 2 * sizeof(int32_t));
 	float *old = reinterpret_cast<float *>(lean_sarray_cptr(oldRecords));
-	lean_object *records = lean_alloc_sarray(1, requests * CONTACT * sizeof(float), requests * CONTACT * sizeof(float));
+	lean_object *records = lean_alloc_sarray(1, 0, most * CONTACT * sizeof(float));
 	float *out = reinterpret_cast<float *>(lean_sarray_cptr(records));
-	sizes.resize(1);
+	sizes.resize(2);
 	sizes.ptr[0] = int32_t(requests);
+	sizes.ptr[1] = int32_t(count);
 	const double *p = lean_float_array_cptr(paramArray);
-	params.resize(7);
-	for (int j = 0; j < 7; j++) params.ptr[j] = float(p[j]);
+	params.resize(10);
+	for (int j = 0; j < 9; j++) params.ptr[j] = float(p[j]);
+	params.ptr[9] = float(-fl[1]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
-		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, requests * CONTACT},
-		{sizes.ptr, sizes.n}, {params.ptr, params.n}};
+		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
+		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
+		{const_cast<int32_t *>(oldF), count * 2}, {reinterpret_cast<int32_t *>(lean_sarray_cptr(floors)), count * 2}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	contacts_main_0(&v, nullptr, &g);
-	return records;
+	lean_to_sarray(records)->m_size = size_t(sizes.ptr[0]) * CONTACT * sizeof(float);
+	lean_object *pair = lean_alloc_ctor(0, 2, 0);
+	lean_ctor_set(pair, 0, records);
+	lean_ctor_set(pair, 1, floors);
+	return pair;
 }
 
 // The first n doubles of a FloatArray, copied in one go (Lean's FloatArray has no extract), with room for capacity
