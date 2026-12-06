@@ -189,6 +189,8 @@ structure World where
   penaltyMin : Float := PENALTY_MIN
   /-- Iterate in the Slang kernel (true) or in Lean, the oracle (false). -/
   kernel : Bool := true
+  /-- Last step's contact records, 46 floats each as float bytes: they stay float between the kernels. -/
+  records : ByteArray := ByteArray.empty
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -252,7 +254,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty
   return world
 
 /-! ## Contacts -/
@@ -280,8 +282,12 @@ def REQUEST : Nat := 13
 
 @[extern "cube_float_prefix"] opaque floatPrefix (s : @& FloatArray) (n capacity : USize) : FloatArray
 
-@[extern "cube_build_contacts"] opaque buildContacts (s : FloatArray) (old : @& FloatArray)
-  (count oldContacts requests : USize) (params : @& FloatArray) : FloatArray
+@[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old : @& ByteArray)
+  (count oldContacts requests : USize) (params : @& FloatArray) : ByteArray
+
+/-- The records as doubles after the body state, for the oracle, and back. -/
+@[extern "cube_append_records"] opaque appendRecords (s : FloatArray) (records : @& ByteArray) : FloatArray
+@[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
 def contactParams (margin penaltyMin : Float) : FloatArray :=
   ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5]⟩
@@ -736,8 +742,8 @@ def unite (parent : Array Nat) (a b : Nat) : Array Nat :=
 def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
-@[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (count contacts iterations : USize)
-  (params : @& FloatArray) : FloatArray
+@[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (records : ByteArray) (count contacts iterations : USize)
+  (params : @& FloatArray) : FloatArray × ByteArray
 
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
@@ -778,40 +784,44 @@ def step (w : World) : World := Id.run do
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
   let manifolds := g.manifolds.qsort (· < ·)
-  let built := buildContacts g.s w.s count.toUSize w.contacts.toUSize contacts.toUSize
+  let records := buildContacts g.s w.records count.toUSize w.contacts.toUSize contacts.toUSize
     (contactParams w.margin w.penaltyMin)
-  -- The kernel runs the step's start and end itself.
-  let mut s := if w.kernel then built else forRange (beginStep w.gravity) 0 count built
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
-    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize (kernelParams w.beta w.gravity)
-  else
-    -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
-    let mut counts := Array.replicate (count + 2) 0
-    for c in [0:contacts] do
-      let o := bodyEnd + c * CS
-      counts := counts.modify (toIndex (s.get! o)) (· + 1)
-      counts := counts.modify (toIndex (s.get! (o + 1))) (· + 1)
-    let mut offsets := Array.replicate (count + 2) 0
-    for i in [0:count + 1] do
-      offsets := offsets.set! (i + 1) (offsets[i]! + counts[i]!)
-    let mut cursor := offsets
-    let mut list := Array.replicate (offsets[count + 1]!) 0
-    for c in [0:contacts] do
-      let o := bodyEnd + c * CS
-      let a := toIndex (s.get! o)
-      let b := toIndex (s.get! (o + 1))
-      list := list.set! cursor[a]! c
-      cursor := cursor.modify a (· + 1)
-      list := list.set! cursor[b]! c
-      cursor := cursor.modify b (· + 1)
-    for _ in [0:w.iterations] do
-      let before := s
-      s := forRange (primal bodyEnd offsets list) 0 count s
-      s := forRange (dual w.beta bodyEnd) 0 contacts s
-      if !movedAQuantum before s count then break
-    s := forRange endStep 0 count s
-  return { w with s, contacts, order, manifolds, island, contactsLastStep := contacts }
+    -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
+    let (s, records) := avbdSolve g.s records count.toUSize contacts.toUSize w.iterations.toUSize
+      (kernelParams w.beta w.gravity)
+    return { w with s, records, contacts, order, manifolds, island, contactsLastStep := contacts }
+  -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
+  let mut s := appendRecords (floatPrefix g.s bodyEnd.toUSize bodyEnd.toUSize) records
+  s := forRange (beginStep w.gravity) 0 count s
+  -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
+  let mut counts := Array.replicate (count + 2) 0
+  for c in [0:contacts] do
+    let o := bodyEnd + c * CS
+    counts := counts.modify (toIndex (s.get! o)) (· + 1)
+    counts := counts.modify (toIndex (s.get! (o + 1))) (· + 1)
+  let mut offsets := Array.replicate (count + 2) 0
+  for i in [0:count + 1] do
+    offsets := offsets.set! (i + 1) (offsets[i]! + counts[i]!)
+  let mut cursor := offsets
+  let mut list := Array.replicate (offsets[count + 1]!) 0
+  for c in [0:contacts] do
+    let o := bodyEnd + c * CS
+    let a := toIndex (s.get! o)
+    let b := toIndex (s.get! (o + 1))
+    list := list.set! cursor[a]! c
+    cursor := cursor.modify a (· + 1)
+    list := list.set! cursor[b]! c
+    cursor := cursor.modify b (· + 1)
+  for _ in [0:w.iterations] do
+    let before := s
+    s := forRange (primal bodyEnd offsets list) 0 count s
+    s := forRange (dual w.beta bodyEnd) 0 contacts s
+    if !movedAQuantum before s count then break
+  s := forRange endStep 0 count s
+  let records := recordsOf s bodyEnd.toUSize (contacts * CS).toUSize
+  return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, contacts, order, manifolds, island, contactsLastStep := contacts }
 
 /-! ## Ops and output -/
 

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 K. S. Ernest (iFire) Lee
 // SPDX-License-Identifier: MIT
 // The Lean engine's hook into the Slang contact-build kernel. Lean queues 13-float requests after the body
-// region (a, b, normal a->b, xA, xB, first and count of the old contacts to match); this replaces them with
-// 46-float contact records.
+// region (a, b, normal a->b, xA, xB, first and count of the old contacts to match); this returns the 46-float
+// contact records as float bytes, which stay float between the kernels and are last step's records here.
 #define SLANG_BOUND_CHECK(index, count)
 #define _main_0 contacts__main_0
 #define main_0 contacts_main_0
@@ -25,11 +25,11 @@ template <typename T> struct Grow {
 		n = want;
 	}
 };
-Grow<float> request, rotation, old, out, params;
+Grow<float> request, rotation, params;
 Grow<int32_t> range, sizes;
 }
 
-extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg oldState, size_t count, size_t oldContacts,
+extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, size_t count, size_t oldContacts,
 		size_t requests, b_lean_obj_arg paramArray) {
 	const double *d = lean_float_array_cptr(state);
 	const size_t bodyEnd = (count + 1) * BODY;
@@ -54,29 +54,21 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
 		for (int j = 0; j < 4; j++) rotation.ptr[i * 4 + j] = float(d[i * BODY + 3 + j]);
-	const double *o = lean_float_array_cptr(oldState) + bodyEnd;
-	old.resize(oldContacts * CONTACT + 1);
-	// The match reads only the anchors (11-16) and the warm start (20-26) of an old contact.
-	for (size_t c = 0; c < oldContacts; c++)
-		for (size_t j = 11; j <= 26; j++) old.ptr[c * CONTACT + j] = float(o[c * CONTACT + j]);
-	out.resize(requests * CONTACT + 1);
+	float *old = reinterpret_cast<float *>(lean_sarray_cptr(oldRecords));
+	lean_object *records = lean_alloc_sarray(1, requests * CONTACT * sizeof(float), requests * CONTACT * sizeof(float));
+	float *out = reinterpret_cast<float *>(lean_sarray_cptr(records));
 	sizes.resize(1);
 	sizes.ptr[0] = int32_t(requests);
 	const double *p = lean_float_array_cptr(paramArray);
 	params.resize(7);
 	for (int j = 0; j < 7; j++) params.ptr[j] = float(p[j]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
-		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old.ptr, old.n}, {out.ptr, out.n},
+		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, requests * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	contacts_main_0(&v, nullptr, &g);
-	lean_object *s = lean_alloc_sarray(sizeof(double), bodyEnd + requests * CONTACT, bodyEnd + requests * CONTACT);
-	double *t = lean_float_array_cptr(s);
-	for (size_t i = 0; i < bodyEnd; i++) t[i] = d[i];
-	for (size_t i = 0; i < requests * CONTACT; i++) t[bodyEnd + i] = double(out.ptr[i]);
-	lean_dec(state);
-	return s;
+	return records;
 }
 
 // The first n doubles of a FloatArray, copied in one go (Lean's FloatArray has no extract), with room for capacity
@@ -123,5 +115,25 @@ extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg stat
 		memcpy(t + n + 64 * i, rec, 56);
 		memcpy(t + n + 64 * i + 56, tail, 8);
 	}
+	return r;
+}
+
+// The oracle's view of the records: appended to the body state as doubles, and read back from it as floats.
+extern "C" lean_obj_res cube_append_records(lean_obj_arg state, b_lean_obj_arg records) {
+	size_t n = lean_sarray_size(state), m = lean_sarray_size(records) / sizeof(float);
+	lean_object *r = lean_alloc_sarray(sizeof(double), n + m, n + m);
+	double *t = lean_float_array_cptr(r);
+	memcpy(t, lean_float_array_cptr(state), n * sizeof(double));
+	lean_dec(state);
+	const float *f = reinterpret_cast<const float *>(lean_sarray_cptr(records));
+	for (size_t i = 0; i < m; i++) t[n + i] = double(f[i]);
+	return r;
+}
+
+extern "C" lean_obj_res cube_records_of(b_lean_obj_arg state, size_t start, size_t n) {
+	lean_object *r = lean_alloc_sarray(1, n * sizeof(float), n * sizeof(float));
+	float *f = reinterpret_cast<float *>(lean_sarray_cptr(r));
+	const double *d = lean_float_array_cptr(state) + start;
+	for (size_t i = 0; i < n; i++) f[i] = float(d[i]);
 	return r;
 }
