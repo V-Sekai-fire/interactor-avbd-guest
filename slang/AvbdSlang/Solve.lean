@@ -10,8 +10,8 @@ iteration moves no body a wire quantum, as Jolt stops once an iteration applies 
 the Gauss-Seidel sweeps in order, so the result is deterministic.
 
 Slang has no double here, so the kernel works on deltas from the step start: `body` holds each body's
-position change, rotation, step-start rotation, inertial target change and rotation, and its mass and
-moment over dt². The host keeps the absolute double positions and adds the deltas back.
+position change, rotation, step-start rotation, inertial target change and rotation, its mass and
+moment over dt², and its rotation change since the step start (kept so each contact need not recompute it). The host keeps the absolute double positions and adds the deltas back.
 
 Buffers: `body` 24 floats per body (the static floor last), `contact` the host's 46-float contact records,
 `offsets` and `list` the body-to-contact CSR, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
@@ -101,8 +101,8 @@ def evaluateFn : SlangFunctionDecl :=
       , let1 U "ob" (call "uint" [contact (co + u 1)] * u 24)
       , let1 F3 "dla" (ld3 body oa)
       , let1 F3 "dlb" (ld3 body ob)
-      , let1 F3 "daa" (call "quatDiff" [ld4 body (oa + u 3), ld4 body (oa + u 7)])
-      , let1 F3 "dab" (call "quatDiff" [ld4 body (ob + u 3), ld4 body (ob + u 7)])
+      , let1 F3 "daa" (ld3 body (oa + u 20))
+      , let1 F3 "dab" (ld3 body (ob + u 20))
       , let1 F3 "c0" (ld3 contact (co + u 17))
       , set (v "cv") (call "float3"
           [ row (ld3 contact (co + u 2)) 28 37 (mem (v "c0") "x")
@@ -204,7 +204,9 @@ def primal : List SlangStmt :=
      [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
      , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
      ++ st3 body o (v "dl" + v "xl")
-     ++ st4 body (o + u 3) (call "quatAdd" [v "q", v "xa"])
+     ++ [let1 F4 "qn" (call "quatAdd" [v "q", v "xa"])]
+     ++ st4 body (o + u 3) (v "qn")
+     ++ st3 body (o + u 20) (call "quatDiff" [v "qn", ld4 body (o + u 7)])
      ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (param 4))
                        (ge (dot (v "xa") (v "xa") * param 5 * param 5) (param 4)))
             [set (v "moved") (u 1)] [] ]
@@ -229,7 +231,9 @@ def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
-      [ let1 U "it" (u 0)
+      [ .forCount "i" (u 0) (.index (v "sizes") (u 0) + u 1)
+          (st3 body (v "i" * u 24 + u 20) (call "quatDiff" [ld4 body (v "i" * u 24 + u 3), ld4 body (v "i" * u 24 + u 7)]))
+      , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (.index (v "sizes") (u 2))) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)

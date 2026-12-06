@@ -296,7 +296,7 @@ def pushContact (margin : Float) (old : FloatArray) (oldBase oldFirst oldCount :
   let lambda0 := lambda * (ALPHA * GAMMA)
   let clampPenalty (x : Float) : Float := max PENALTY_MIN (min PENALTY_MAX (x * GAMMA))
   let penalty0 : V3 := ⟨clampPenalty penalty.x, clampPenalty penalty.y, clampPenalty penalty.z⟩
-  let mut s := (s.push a.toFloat).push b.toFloat
+  let mut s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
   s := push3 (push3 (push3 s n) t1) t2
   s := push3 (push3 s rA) rB
   s := push3 (push3 (push3 s c0) penalty0) lambda0

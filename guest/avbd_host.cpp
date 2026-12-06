@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 K. S. Ernest (iFire) Lee
 // SPDX-License-Identifier: MIT
 // The Lean engine's hook into the Slang AVBD kernel: double state in, float deltas through the kernel, double out.
+// The host sizes every buffer; slangc's per-access check and clamp would only cost.
+#define SLANG_BOUND_CHECK(index, count)
 #include "avbd_solve.cpp"
 #include <lean/lean.h>
 #include <cmath>

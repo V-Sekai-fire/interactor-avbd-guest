@@ -29,8 +29,8 @@ float3 evaluate(uint co, out float3 cv, out float scale, out float bound) {
   uint ob = (uint(contact[(co + 1u)]) * 24u);
   float3 dla = float3(body[oa], body[(oa + 1u)], body[(oa + 2u)]);
   float3 dlb = float3(body[ob], body[(ob + 1u)], body[(ob + 2u)]);
-  float3 daa = quatDiff(float4(body[(oa + 3u)], body[((oa + 3u) + 1u)], body[((oa + 3u) + 2u)], body[((oa + 3u) + 3u)]), float4(body[(oa + 7u)], body[((oa + 7u) + 1u)], body[((oa + 7u) + 2u)], body[((oa + 7u) + 3u)]));
-  float3 dab = quatDiff(float4(body[(ob + 3u)], body[((ob + 3u) + 1u)], body[((ob + 3u) + 2u)], body[((ob + 3u) + 3u)]), float4(body[(ob + 7u)], body[((ob + 7u) + 1u)], body[((ob + 7u) + 2u)], body[((ob + 7u) + 3u)]));
+  float3 daa = float3(body[(oa + 20u)], body[((oa + 20u) + 1u)], body[((oa + 20u) + 2u)]);
+  float3 dab = float3(body[(ob + 20u)], body[((ob + 20u) + 1u)], body[((ob + 20u) + 2u)]);
   float3 c0 = float3(contact[(co + 17u)], contact[((co + 17u) + 1u)], contact[((co + 17u) + 2u)]);
   cv = float3((((((c0.x * (1.000000 - params[0u])) + dot(float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]), dla)) + dot(float3(contact[(co + 28u)], contact[((co + 28u) + 1u)], contact[((co + 28u) + 2u)]), daa)) - dot(float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]), dlb)) - dot(float3(contact[(co + 37u)], contact[((co + 37u) + 1u)], contact[((co + 37u) + 2u)]), dab)), (((((c0.y * (1.000000 - params[0u])) + dot(float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]), dla)) + dot(float3(contact[(co + 31u)], contact[((co + 31u) + 1u)], contact[((co + 31u) + 2u)]), daa)) - dot(float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]), dlb)) - dot(float3(contact[(co + 40u)], contact[((co + 40u) + 1u)], contact[((co + 40u) + 2u)]), dab)), (((((c0.z * (1.000000 - params[0u])) + dot(float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]), dla)) + dot(float3(contact[(co + 34u)], contact[((co + 34u) + 1u)], contact[((co + 34u) + 2u)]), daa)) - dot(float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]), dlb)) - dot(float3(contact[(co + 43u)], contact[((co + 43u) + 1u)], contact[((co + 43u) + 2u)]), dab)));
   float3 k = float3(contact[(co + 20u)], contact[((co + 20u) + 1u)], contact[((co + 20u) + 2u)]);
@@ -49,6 +49,11 @@ float3 evaluate(uint co, out float3 cv, out float scale, out float bound) {
 
 [shader("compute")] [numthreads(1, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID) {
+  for (uint i = 0u; i < (sizes[0u] + 1u); ++i) {
+    body[((i * 24u) + 20u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).x;
+    body[(((i * 24u) + 20u) + 1u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).y;
+    body[(((i * 24u) + 20u) + 2u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).z;
+  }
   uint it = 0u;
   uint moved = 1u;
   while (((it < sizes[2u]) && (moved == 1u))) {
@@ -199,10 +204,14 @@ void main(uint3 tid : SV_DispatchThreadID) {
       body[o] = (dl + xl).x;
       body[(o + 1u)] = (dl + xl).y;
       body[(o + 2u)] = (dl + xl).z;
-      body[(o + 3u)] = quatAdd(q, xa).x;
-      body[((o + 3u) + 1u)] = quatAdd(q, xa).y;
-      body[((o + 3u) + 2u)] = quatAdd(q, xa).z;
-      body[((o + 3u) + 3u)] = quatAdd(q, xa).w;
+      float4 qn = quatAdd(q, xa);
+      body[(o + 3u)] = qn.x;
+      body[((o + 3u) + 1u)] = qn.y;
+      body[((o + 3u) + 2u)] = qn.z;
+      body[((o + 3u) + 3u)] = qn.w;
+      body[(o + 20u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).x;
+      body[((o + 20u) + 1u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).y;
+      body[((o + 20u) + 2u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).z;
       if (((dot(xl, xl) >= params[4u]) || (((dot(xa, xa) * params[5u]) * params[5u]) >= params[4u]))) {
         moved = 1u;
       }
