@@ -915,7 +915,9 @@ def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
   b := pushU64 b (digest w)
   b := pushU64 b w.contactsLastStep.toUInt64
   let flags := (Array.range w.count).map fun i =>
-    ((if w.forced[i]! then 2 else 0) ||| (w.island[i]! <<< 8)).toUInt32
+    let isl : UInt32 := Nat.toUInt32 w.island[i]!
+    let bit : UInt32 := if w.forced[i]! then 2 else 0
+    bit ||| (isl <<< (8 : UInt32))
   b := emitBodies b w.s w.count.toUSize BS.toUSize flags
   return b
 
