@@ -56,7 +56,9 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 		for (int j = 0; j < 4; j++) rotation.ptr[i * 4 + j] = float(d[i * BODY + 3 + j]);
 	const double *o = lean_float_array_cptr(oldState) + bodyEnd;
 	old.resize(oldContacts * CONTACT + 1);
-	for (size_t i = 0; i < oldContacts * CONTACT; i++) old.ptr[i] = float(o[i]);
+	// The match reads only the anchors (11-16) and the warm start (20-26) of an old contact.
+	for (size_t c = 0; c < oldContacts; c++)
+		for (size_t j = 11; j <= 26; j++) old.ptr[c * CONTACT + j] = float(o[c * CONTACT + j]);
 	out.resize(requests * CONTACT + 1);
 	sizes.resize(1);
 	sizes.ptr[0] = int32_t(requests);
