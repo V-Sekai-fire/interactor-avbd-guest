@@ -309,6 +309,8 @@ structure Gen where
   s : FloatArray
   manifolds : Array Nat
   contacts : Nat
+  /-- Island union-find parents, carried here so the sweep returns one object rather than a pair. -/
+  parent : Array Nat
 
 /-- Corner k of the cube in its own frame, one axis: + for bit 0 of the axis's digit, − for 1. -/
 @[inline] def cornerAxis (bit : Bool) : Float := if bit then -HALF else HALF
@@ -316,8 +318,8 @@ structure Gen where
 /-- Corners k.. of cube i below the margin, at most four, queued as floor requests. Recursion with scalar arguments
     rather than a `for` over mutable state, which boxes that state every pass. -/
 partial def floorCorners (margin : Float) (floor i : Nat) (px py pz qw qx qy qz : Float) (oldFirst oldCount k : Nat)
-    (s : FloatArray) (added : Nat) : FloatArray × Nat :=
-  if k >= 8 then (s, added) else
+    (s : FloatArray) (added : Nat) : FloatArray :=
+  if k >= 8 then s else
   let vx := cornerAxis (k % 2 != 0)
   let vy := cornerAxis ((k / 2) % 2 != 0)
   let vz := cornerAxis (k / 4 != 0)
@@ -335,12 +337,12 @@ partial def floorCorners (margin : Float) (floor i : Nat) (px py pz qw qx qy qz 
 /-- Contacts of cube i with the floor plane y = 0: its corners below the margin, at most four. Scalar locals only, so the
     corner loop allocates nothing; the rotation keeps `rotate`'s order of operations. -/
 def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
-  let ⟨s0, manifolds0, contacts0⟩ := g
+  let ⟨s0, manifolds0, contacts0, parent0⟩ := g
   let ob := i * BS
   let px := s0.get! ob
   let py := s0.get! (ob + 1)
   let pz := s0.get! (ob + 2)
-  if py - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0⟩
+  if py - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
   let qw := s0.get! (ob + 3)
   let qx := s0.get! (ob + 4)
   let qy := s0.get! (ob + 5)
@@ -349,9 +351,11 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let key := floor * (w.count + 1) + i
   let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
   let first := contacts0
-  let (s, added) := floorCorners w.margin floor i px py pz qw qx qy qz oldFirst oldCount 0 s0 0
+  let n0 := s0.size
+  let s := floorCorners w.margin floor i px py pz qw qx qy qz oldFirst oldCount 0 s0 0
+  let added := (s.size - n0) / REQUEST
   let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
-  return { s, manifolds, contacts := contacts0 + added }
+  return ⟨s, manifolds, contacts0 + added, parent0⟩
 
 /-- Clip a polygon of (u, v, depth) points to u * sign <= HALF on component k (0 = u, 1 = v). -/
 def clip (poly : Array V3) (k : Nat) (sign : Float) : Array V3 := Id.run do
@@ -371,13 +375,13 @@ def clip (poly : Array V3) (k : Nat) (sign : Float) : Array V3 := Id.run do
 
 /-- Separating-axis test and manifold between cubes a < b. -/
 def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
-  let ⟨s0, manifolds0, contacts0⟩ := g
+  let ⟨s0, manifolds0, contacts0, parent0⟩ := g
   let oa := a * BS
   let ob := b * BS
   let ca := rd3 s0 oa
   let cb := rd3 s0 ob
   let d := cb - ca
-  if d.dot d > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then return ⟨s0, manifolds0, contacts0⟩
+  if d.dot d > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then return ⟨s0, manifolds0, contacts0, parent0⟩
   let qa := rdQ s0 (oa + 3)
   let qb := rdQ s0 (ob + 3)
   let ax := #[axis qa 0, axis qa 1, axis qa 2]
@@ -397,7 +401,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     if sep > faceSep + F_0_0005 then
       faceSep := sep
       faceAxis := 3 + i
-  if faceSep > w.margin then return ⟨s0, manifolds0, contacts0⟩
+  if faceSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
   let mut edgeSep := -F_1_0e30
   let mut edgeI := 0
   let mut edgeJ := 0
@@ -415,7 +419,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
           edgeI := i
           edgeJ := j
           edgeN := n
-  if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0⟩
+  if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
   let key := a * (w.count + 1) + b
   let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
   let oldBase := (w.count + 1) * BS
@@ -506,7 +510,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
         else pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
-  return { s, manifolds, contacts := contacts0 + added }
+  return ⟨s, manifolds, contacts0 + added, parent0⟩
 
 /-! ## Solver -/
 
@@ -753,20 +757,22 @@ def kernelParams (beta gravity : Float) : FloatArray :=
 /-- The sweep from body a over the bodies after it in x order, while they lie within window along x: joins islands
     and queues cube-cube contacts. Scalar locals and recursion only, so a pass allocates nothing. -/
 partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : Float) (a ib : Nat) (g : Gen)
-    (parent : Array Nat) : Gen × Array Nat :=
-  if ib >= count then (g, parent) else
+    : Gen :=
+  if ib >= count then g else
   let b := order[ib]!
   let oa := a * BS
   let ob := b * BS
   let xa := g.s.get! oa
-  if !(g.s.get! ob - xa < window) then (g, parent) else
+  if !(g.s.get! ob - xa < window) then g else
   let dx := g.s.get! ob - xa
   let dy := g.s.get! (ob + 1) - g.s.get! (oa + 1)
   let dz := g.s.get! (ob + 2) - g.s.get! (oa + 2)
-  let parent := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then unite parent a b
-    else parent
+  let g := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then
+      let ⟨gs, gm, gc, gp⟩ := g
+      ⟨gs, gm, gc, unite gp a b⟩
+    else g
   let g := if dx.abs < reach then (if a < b then cubeContacts w g a b else cubeContacts w g b a) else g
-  sweep w order count reach window a (ib + 1) g parent
+  sweep w order count reach window a (ib + 1) g
 
 def step (w : World) : World := Id.run do
   let count := w.count
@@ -776,13 +782,13 @@ def step (w : World) : World := Id.run do
   let ns := floatPrefix w.s bodyEnd.toUSize (bodyEnd + (2 * w.contacts + 8) * REQUEST).toUSize
   let order := sortOrder ns w.order
   let old := w
-  let mut g : Gen := { s := ns, manifolds := Array.emptyWithCapacity (count * 2), contacts := 0 }
+  let mut g : Gen := ⟨ns, Array.emptyWithCapacity (count * 2), 0, Array.range count⟩
   for i in [0:count] do
     g := floorContacts old g i
   let reach := F_2_0 * BOUND + w.margin
-  let mut parent := Array.range count
   for ia in [0:count] do
-    (g, parent) := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g parent
+    g := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g
+  let parent := g.parent
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
   let manifolds := g.manifolds.qsort (· < ·)
