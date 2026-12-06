@@ -266,6 +266,7 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	for (size_t k = 0; k <= buckets; k++) gridCursor.ptr[k] = gridBucket.ptr[k];
 	for (size_t i = 0; i < count; i++) gridBodies.ptr[gridCursor.ptr[cellBucket(gridCell.ptr + i * 3) & (buckets - 1)]++] = int32_t(i);
 	const double near = reach * reach;
+	const double wide = reach > islandReach ? reach : islandReach;
 	size_t npairs = 0;
 	pairA.resize(count * 8 + 64);
 	pairB.resize(count * 8 + 64);
@@ -287,8 +288,13 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 				if ((n == 13 && b <= a) || cb[0] != c[0] || cb[1] != c[1] || cb[2] != c[2]) continue;
 				const size_t lo = a < b ? a : b, hi = a < b ? b : a;
 				const double *pa = d + lo * BODY, *pb = d + hi * BODY;
-				double dx = cube_layout::cellDelta(pa, pb, 0), dy = cube_layout::cellDelta(pa, pb, 1),
-					dz = cube_layout::cellDelta(pa, pb, 2);
+				// Lazily, axis by axis: most candidates of a dense pile lie outside both reaches.
+				const double dx = cube_layout::cellDelta(pa, pb, 0);
+				if (!(std::fabs(dx) < wide)) continue;
+				const double dy = cube_layout::cellDelta(pa, pb, 1);
+				if (std::fabs(dy) > wide) continue;
+				const double dz = cube_layout::cellDelta(pa, pb, 2);
+				if (std::fabs(dz) > wide) continue;
 				if (std::fabs(dx) < islandReach && std::fabs(dy) < islandReach && std::fabs(dz) < islandReach)
 					unite(int32_t(lo), int32_t(hi));
 				if (std::fabs(dx) < reach && dx * dx + dy * dy + dz * dz <= near) {
