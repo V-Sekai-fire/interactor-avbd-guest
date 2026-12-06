@@ -88,38 +88,37 @@ def quatAddFn : SlangFunctionDecl :=
       , let1 F "inv" (f 1.0 / call "sqrt" [v "w" * v "w" + v "x" * v "x" + v "y" * v "y" + v "z" * v "z"])
       , .retExpr (call "float4" [v "w" * v "inv", v "x" * v "inv", v "y" * v "inv", v "z" * v "inv"]) ] }
 
-/-- One contact's constraint value (Taylor form about the step start) and its clamped force. -/
-def evaluateFn : SlangFunctionDecl :=
+/-- One contact's constraint value cv (Taylor form about the step start) and clamped force fr, with its friction
+    scale and bound, for the record at `co`. Inlined into both sweeps, so the basis (cn, ct1, ct2), the angular
+    Jacobian rows (ja0..2, jb0..2) and the penalty (pen) it loads serve the primal stamp too. -/
+def evaluate : List SlangStmt :=
   let co := v "co"
-  let oa := v "oa"; let ob := v "ob"
-  let row (j : E) (ja jb : Nat) (c0 : E) : E :=
-    c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (ld3 contact (co + u ja)) (v "daa")
-      - dot j (v "dlb") - dot (ld3 contact (co + u jb)) (v "dab")
-  { retType := F3, name := "evaluate"
-    params := [{ name := "co", type := U }, { name := "cv", type := F3, qualifier := .qOut },
-               { name := "scale", type := F, qualifier := .qOut }, { name := "bound", type := F, qualifier := .qOut }]
-    body :=
-      [ let1 U "oa" (call "int" [contact co] * u 24)
-      , let1 U "ob" (call "int" [contact (co + u 1)] * u 24)
-      , let1 F3 "dla" (ld3 body oa)
-      , let1 F3 "dlb" (ld3 body ob)
-      , let1 F3 "daa" (ld3 body (oa + u 20))
-      , let1 F3 "dab" (ld3 body (ob + u 20))
-      , let1 F3 "c0" (ld3 contact (co + u 17))
-      , set (v "cv") (call "float3"
-          [ row (ld3 contact (co + u 2)) 28 37 (mem (v "c0") "x")
-          , row (ld3 contact (co + u 5)) 31 40 (mem (v "c0") "y")
-          , row (ld3 contact (co + u 8)) 34 43 (mem (v "c0") "z") ])
-      , let1 F3 "k" (ld3 contact (co + u 20))
-      , let1 F3 "l" (ld3 contact (co + u 23))
-      , let1 F "fn" (call "min" [mem (v "k") "x" * mem (v "cv") "x" + mem (v "l") "x", f 0.0])
-      , let1 F "f1" (mem (v "k") "y" * mem (v "cv") "y" + mem (v "l") "y")
-      , let1 F "f2" (mem (v "k") "z" * mem (v "cv") "z" + mem (v "l") "z")
-      , set (v "bound") (call "abs" [v "fn"] * contact (co + u 27))
-      , set (v "scale") (call "sqrt" [v "f1" * v "f1" + v "f2" * v "f2"])
-      , .ifThen (andE (gt (v "scale") (v "bound")) (gt (v "scale") (f 0.0)))
-          [ set (v "f1") (v "f1" * (v "bound" / v "scale")), set (v "f2") (v "f2" * (v "bound" / v "scale")) ] []
-      , .retExpr (call "float3" [v "fn", v "f1", v "f2"]) ] }
+  let row (j : E) (ja jb : String) (c0 : E) : E :=
+    c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
+  [ let1 U "oa" (call "int" [contact co] * u 24)
+  , let1 U "ob" (call "int" [contact (co + u 1)] * u 24)
+  , let1 F3 "dla" (ld3 body (v "oa"))
+  , let1 F3 "dlb" (ld3 body (v "ob"))
+  , let1 F3 "daa" (ld3 body (v "oa" + u 20))
+  , let1 F3 "dab" (ld3 body (v "ob" + u 20))
+  , let1 F3 "cn" (ld3 contact (co + u 2)), let1 F3 "ct1" (ld3 contact (co + u 5)), let1 F3 "ct2" (ld3 contact (co + u 8))
+  , let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
+  , let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
+  , let1 F3 "c0" (ld3 contact (co + u 17))
+  , let1 F3 "cv" (call "float3"
+      [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
+      , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
+      , row (v "ct2") "ja2" "jb2" (mem (v "c0") "z") ])
+  , let1 F3 "pen" (ld3 contact (co + u 20))
+  , let1 F3 "l" (ld3 contact (co + u 23))
+  , let1 F "fn" (call "min" [mem (v "pen") "x" * mem (v "cv") "x" + mem (v "l") "x", f 0.0])
+  , let1 F "f1" (mem (v "pen") "y" * mem (v "cv") "y" + mem (v "l") "y")
+  , let1 F "f2" (mem (v "pen") "z" * mem (v "cv") "z" + mem (v "l") "z")
+  , let1 F "bound" (call "abs" [v "fn"] * contact (co + u 27))
+  , let1 F "scale" (call "sqrt" [v "f1" * v "f1" + v "f2" * v "f2"])
+  , .ifThen (andE (gt (v "scale") (v "bound")) (gt (v "scale") (f 0.0)))
+      [ set (v "f1") (v "f1" * (v "bound" / v "scale")), set (v "f2") (v "f2" * (v "bound" / v "scale")) ] []
+  , let1 F3 "fr" (call "float3" [v "fn", v "f1", v "f2"]) ]
 
 /-- The 6x6 system's entries: lower triangles of the linear (l) and angular (a) blocks, the angular-by-linear
     block (c), as the Lean engine and the demo keep them. -/
@@ -193,15 +192,12 @@ def primal : List SlangStmt :=
   ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
      , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
      , .forCount "k" (call "int" [.index (v "offsets") (v "i")]) (call "int" [.index (v "offsets") (v "i" + u 1)]) (
-         [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46)
-         , let1 F3 "cv" (f 0.0), let1 F "scale" (f 0.0), let1 F "bound" (f 0.0)
-         , let1 F3 "fr" (call "evaluate" [v "co", v "cv", v "scale", v "bound"])
-         , let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
-         , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0)))
-         , let1 U "jo" (sel (v "isA") (u 28) (u 37)) ]
-         ++ (List.range 3).foldr (fun r acc =>
-              stamp (ld3 contact (v "co" + u (2 + 3 * r)) * v "sg") (ld3 contact (v "co" + v "jo" + u (3 * r)) * v "sg")
-                (contact (v "co" + u (20 + r))) (comp (v "fr") r) ++ acc) [])
+         [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46) ] ++ evaluate ++
+         [ let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
+         , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0))) ]
+         ++ ([("cn", "ja0", "jb0"), ("ct1", "ja1", "jb1"), ("ct2", "ja2", "jb2")].zip (List.range 3)).foldr
+              (fun ((j, ja, jb), r) acc =>
+                stamp (v j * v "sg") (sel (v "isA") (v ja) (v jb) * v "sg") (comp (v "pen") r) (comp (v "fr") r) ++ acc) [])
      ] ++ solve ++
      [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
      , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
@@ -217,9 +213,7 @@ where Bool' : SlangType := .scalar .bool
 /-- The dual update of contact c (Eqs. 11, 16). -/
 def dual : List SlangStmt :=
   let co := v "co"
-  [ let1 U "co" (v "c" * u 46)
-  , let1 F3 "cv" (f 0.0), let1 F "scale" (f 0.0), let1 F "bound" (f 0.0)
-  , let1 F3 "fr" (call "evaluate" [co, v "cv", v "scale", v "bound"]) ]
+  [ let1 U "co" (v "c" * u 46) ] ++ evaluate
   ++ st3 contact (co + u 23) (v "fr")
   ++ [ .ifThen (lt (mem (v "fr") "x") (f 0.0))
         [set (contact (co + u 20)) (call "min" [contact (co + u 20) + param 1 * call "abs" [mem (v "cv") "x"], param 2])] []
@@ -267,6 +261,6 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U) ]
-    functions := [quatDiffFn, quatAddFn, evaluateFn, mainFn] }
+    functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang
