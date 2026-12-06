@@ -79,9 +79,10 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 	return s;
 }
 
-// The first n doubles of a FloatArray, copied in one go (Lean's FloatArray has no extract).
-extern "C" lean_obj_res cube_float_prefix(b_lean_obj_arg s, size_t n) {
-	lean_object *r = lean_alloc_sarray(sizeof(double), n, n);
+// The first n doubles of a FloatArray, copied in one go (Lean's FloatArray has no extract), with room for capacity
+// doubles so the requests pushed after them do not regrow it.
+extern "C" lean_obj_res cube_float_prefix(b_lean_obj_arg s, size_t n, size_t capacity) {
+	lean_object *r = lean_alloc_sarray(sizeof(double), n, capacity < n ? n : capacity);
 	memcpy(lean_float_array_cptr(r), lean_float_array_cptr(s), n * sizeof(double));
 	return r;
 }

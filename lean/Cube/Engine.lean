@@ -278,7 +278,7 @@ def pushContact (_margin _penaltyMin : Float) (_old : FloatArray) (_oldBase oldF
 
 def REQUEST : Nat := 13
 
-@[extern "cube_float_prefix"] opaque floatPrefix (s : @& FloatArray) (n : USize) : FloatArray
+@[extern "cube_float_prefix"] opaque floatPrefix (s : @& FloatArray) (n capacity : USize) : FloatArray
 
 @[extern "cube_build_contacts"] opaque buildContacts (s : FloatArray) (old : @& FloatArray)
   (count oldContacts requests : USize) (params : @& FloatArray) : FloatArray
@@ -745,7 +745,8 @@ def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
   -- The new state: the body region, then this step's contacts.
-  let ns := floatPrefix w.s bodyEnd.toUSize
+  -- Room for last step's request count twice over, so the pushes below rarely regrow it.
+  let ns := floatPrefix w.s bodyEnd.toUSize (bodyEnd + (2 * w.contacts + 8) * REQUEST).toUSize
   let order := sortOrder ns w.order
   let old := w
   let mut g : Gen := { s := ns, manifolds := Array.emptyWithCapacity (count * 2), contacts := 0 }
