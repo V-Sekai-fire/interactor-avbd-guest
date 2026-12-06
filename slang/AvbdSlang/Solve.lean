@@ -60,7 +60,9 @@ def st3 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
   [.assign (buf o) (mem x "x"), .assign (buf (o + u 1)) (mem x "y"), .assign (buf (o + u 2)) (mem x "z")]
 def st4 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
   st3 buf o x ++ [.assign (buf (o + u 3)) (mem x "w")]
-def dot (a b : E) : E := call "dot" [a, b]
+/-- A fused dot product: two roundings fewer than Slang's, the same result on every IEEE target. -/
+def dot (a b : E) : E :=
+  call "fma" [mem a "z", mem b "z", call "fma" [mem a "y", mem b "y", mem a "x" * mem b "x"]]
 
 def let1 (t : SlangType) (n : String) (e : E) : SlangStmt := .declInit t n e
 def set (a b : E) : SlangStmt := .assign a b
