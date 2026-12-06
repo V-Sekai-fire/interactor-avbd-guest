@@ -651,8 +651,20 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
 def clampAbs (x limit : Float) : Float := max (-limit) (min limit x)
 
 /-- Applies the ops of one input buffer, steps once. -/
+@[extern "cube_hold_targets"] opaque holdTargets (input : @& ByteArray) (count : USize) : FloatArray
+
 def tick (w : World) (input : ByteArray) : World := Id.run do
   let mut w := { w with forced := Array.replicate w.count false, held := Array.replicate w.count false }
+  -- netphysd's hold samples: the hand each tracked cube follows this tick, dead-reckoned between pushes.
+  let targets := holdTargets input w.count.toUSize
+  let mut tracked := false
+  for i in [0:w.count] do
+    if targets[i * 8]! == F_1_0 then
+      let mut hand := w.hand
+      for c in [0:7] do
+        hand := hand.set! (i * 7 + c) targets[i * 8 + 1 + c]!
+      w := { w with hand, held := w.held.set! i true, forced := w.forced.set! i true }
+      tracked := true
   let ops := if input.size >= 8 && readU32 input 0 == 0x3149504E then min (readU32 input 4) ((input.size - 8) / 64) else 0
   for k in [0:ops] do
     let o := 8 + k * 64
@@ -679,7 +691,7 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
           s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) F_200_0)
         w := { w with s }
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
-  if ops > 0 then
+  if ops > 0 || tracked then
     for i in [0:w.count] do
       if w.held[i]! then
         w := { w with s := driveHeld w i }
