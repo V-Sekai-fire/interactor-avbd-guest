@@ -176,7 +176,6 @@ structure World where
   s : FloatArray
   count : Nat
   contacts : Nat
-  order : Array Nat
   /-- Last step's manifolds as int32, bucketed by their first body by the contact kernel's counting sort: offsets
       per body, then (b, first contact, contact count); the kernel matches against them. -/
   manifolds : ByteArray
@@ -264,7 +263,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let iterations := if defect == 1 then 0 else ITERATIONS
   let margin := if defect == 2 then F_0_03 else MARGIN
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
-  let world : World := World.mk s count 0 (Array.range count) ByteArray.empty (Array.range count) 0
+  let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
     iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty
   return world
@@ -288,12 +287,6 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 
 def contactParams (margin penaltyMin : Float) : FloatArray :=
   ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF]⟩
-
-structure Gen where
-  /-- Candidate cube pairs for the contact kernel, packed a * 65536 + b with a < b. -/
-  pairs : Array Nat
-  /-- Island union-find parents, carried here so the sweep returns one object rather than a pair. -/
-  parent : Array Nat
 
 /-! ## Solver -/
 
@@ -505,30 +498,13 @@ def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
   wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
 
-/-- Insertion step: shifts the entries above slot j whose x exceeds the key's right, then places the key. A recursive
-    function rather than a `while`, which would box its captured locals every pass. -/
-partial def insertAt (s : FloatArray) (key : Nat) (order : Array Nat) (j : Nat) : Array Nat :=
-  if j > 0 && cellDelta s key order[j - 1]! 0 > F_0_0 then insertAt s key (order.set! j order[j - 1]!) (j - 1)
-  else order.set! j key
-
-/-- Insertion sort of the cube order by x; nearly sorted from the last step, so close to linear. -/
-def sortOrder (s : FloatArray) (order : Array Nat) : Array Nat := Id.run do
-  let mut order := order
-  for i in [1:order.size] do
-    let key := order[i]!
-    order := insertAt s key order i
-  return order
-
-partial def unionFind (parent : Array Nat) (i : Nat) : Nat :=
-  let p := parent[i]!
-  if p == i then i else unionFind parent p
-
-def unite (parent : Array Nat) (a b : Nat) : Array Nat :=
-  let ra := unionFind parent a
-  let rb := unionFind parent b
-  if ra < rb then parent.set! rb ra else if rb < ra then parent.set! ra rb else parent
-
 def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
+
+/-- The broadphase (guest/avbd_contacts_host.cpp): half-metre grid cells by counting sort, each body against its 27
+    neighbouring cells. Returns the candidate contact pairs (a * 65536 + b, a < b) within reach and bounding spheres,
+    and each cube's island representative (its smallest body) over the ISLAND_REACH boxes. -/
+@[extern "cube_broadphase"] opaque broadphase (s : @& FloatArray) (count : USize) (reach islandReach : Float)
+  : Array Nat × Array Nat
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (records : ByteArray) (count contacts iterations : USize)
@@ -537,39 +513,12 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
 
-/-- The sweep from body a over the bodies after it in x order, while they lie within window along x: joins islands
-    and queues cube-cube contacts. Scalar locals and recursion only, so a pass allocates nothing. -/
-partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : Float) (a ib : Nat) (g : Gen)
-    : Gen :=
-  if ib >= count then g else
-  let b := order[ib]!
-  let dx := cellDelta w.s a b 0
-  if !(dx < window) then g else
-  let dy := cellDelta w.s a b 1
-  let dz := cellDelta w.s a b 2
-  let g := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then
-      ⟨g.pairs, unite g.parent a b⟩
-    else g
-  -- The bounding-sphere rejection, so the kernel sees only pairs that can touch.
-  let near := dx * dx + dy * dy + dz * dz <= (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin)
-  let g := if dx.abs < reach && near then
-      ⟨g.pairs.push (if a < b then a * 65536 + b else b * 65536 + a), g.parent⟩
-    else g
-  sweep w order count reach window a (ib + 1) g
-
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
   let ns := floatPrefix w.s bodyEnd.toUSize bodyEnd.toUSize
-  let order := sortOrder ns w.order
-  let old := w
-  let mut g : Gen := ⟨Array.emptyWithCapacity (count * 4), Array.range count⟩
-  let reach := F_2_0 * BOUND + w.margin
-  for ia in [0:count] do
-    g := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g
-  let parent := g.parent
-  let island := (Array.range count).map (fun i => unionFind parent i)
-  let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds g.pairs count.toUSize
+  let (pairs, island) := broadphase ns count.toUSize (F_2_0 * BOUND + w.margin) ISLAND_REACH
+  let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
     w.contacts.toUSize (contactParams w.margin w.penaltyMin)
   let contacts := records.size / (CS * 4)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
@@ -577,7 +526,7 @@ def step (w : World) : World := Id.run do
     -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
     let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
       (kernelParams w.beta w.gravity)
-    return { w with s, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
+    return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
   -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
   let mut s := appendRecords ns records
   s := forRange (beginStep w.gravity) 0 count s
@@ -608,7 +557,7 @@ def step (w : World) : World := Id.run do
   s := forRange endStep 0 count s
   s := carryCells s count.toUSize
   let records := recordsOf s bodyEnd.toUSize (contacts * CS).toUSize
-  return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
+  return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
 
 /-! ## Ops and output -/
 

@@ -76,5 +76,5 @@ def main (args : List String) : IO Unit := do
       let rel := Cube.relativePosition wt.s i originUm
       let e := rel - Cube.relativePosition w.s i (0, 0, 0)
       deviation := max deviation (max e.x.abs (max e.y.abs e.z.abs))
-  IO.println s!"\{\"deviation_um\":{deviation * 1.0e6}}"
+  if deviation >= 0.0 then IO.println s!"\{\"deviation_um\":{deviation * 1.0e6}}"
   IO.println s!"\{\"engine\":\"lean-avbd\",\"cubes\":{w.count},\"layout\":{layout},\"seed\":{seed},\"defect\":{defect},\"ticks\":{ticks},\"ms_mean\":{(stop - start).toFloat / 1.0e6 / ticks.toFloat},\"contacts\":{w.contactsLastStep},\"worst_dy\":{worstY},\"worst_dh\":{worstH},\"speed_max\":{speed},\"pass\":{ok},\"digest\":\"{(Cube.digest w).toNat}\"}"

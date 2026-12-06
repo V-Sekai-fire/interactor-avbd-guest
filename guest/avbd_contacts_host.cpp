@@ -13,8 +13,10 @@
 #include "avbd_contacts.cpp"
 #include <lean/lean.h>
 #include "cube_layout.h"
+#include "fdbserver/netphys/NetphysKeys.h"
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace {
 using cube_layout::BODY;
@@ -201,4 +203,123 @@ extern "C" lean_obj_res cube_carry_cells(lean_obj_arg state, size_t bodies) {
 	double *d = lean_float_array_cptr(s);
 	for (size_t i = 0; i < bodies; i++) cube_layout::carry(d + i * BODY);
 	return s;
+}
+
+namespace {
+Grow<int64_t> gridCell;
+Grow<int32_t> gridBucket, gridCursor, gridBodies, gridParent, pairA, pairB, pairTmpA, pairTmpB, pairCount;
+
+int32_t findRoot(int32_t i) {
+	while (gridParent.ptr[i] != i) i = gridParent.ptr[i] = gridParent.ptr[gridParent.ptr[i]];
+	return i;
+}
+
+// The island union keeps the smaller root, so every island's representative is its smallest body (the wire's flags).
+void unite(int32_t a, int32_t b) {
+	int32_t ra = findRoot(a), rb = findRoot(b);
+	if (ra < rb) gridParent.ptr[rb] = ra;
+	else if (rb < ra) gridParent.ptr[ra] = rb;
+}
+
+// A grid cell is 2^19 um (0.52 m, wider than either reach) of the exact Int64-micrometre position, unclamped.
+constexpr int GRID_SHIFT = 19;
+
+// A cell's bucket: netphysd's positional Morton interleave (NetphysKeys.h morton3D) of the low 10 bits of each cell
+// coordinate, so neighbouring cells take neighbouring buckets.
+size_t cellBucket(const int64_t *c) {
+	return netphys::keys::positional::morton3D(uint32_t(c[0]) & 1023u, uint32_t(c[1]) & 1023u, uint32_t(c[2]) & 1023u);
+}
+} // namespace
+
+// The broadphase: a uniform grid of 2^19-um cells, filled by counting sort over Morton buckets, so each body meets
+// only the bodies of its 27 neighbouring cells: linear in the bodies. Cell coordinates come from the exact
+// Int64-micrometre position (the body's cell metres times a million plus its local micrometres), over the whole
+// wire range. Returns the
+// candidate contact pairs (packed a * 65536 + b, a < b, in (a, b) order) and each cube's
+// island representative.
+extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, double reach, double islandReach) {
+	const double *d = lean_float_array_cptr(state);
+	size_t buckets = 16;
+	while (buckets < count * 2 && buckets < (size_t(1) << 30)) buckets *= 2;
+	gridCell.resize(count * 3 + 3);
+	gridBucket.resize(buckets + 1);
+	gridCursor.resize(buckets + 1);
+	gridBodies.resize(count + 1);
+	gridParent.resize(count + 1);
+	for (size_t i = 0; i < count; i++) {
+		const double *b = d + i * BODY;
+		for (int axis = 0; axis < 3; axis++) {
+			// 128-bit, since a cell at the Int64 limit plus its local part can step past it.
+			__int128 um = __int128(int64_t(b[CELL + axis])) * 1000000 + int64_t(std::floor(b[axis] * 1e6));
+			gridCell.ptr[i * 3 + axis] = int64_t(um >> GRID_SHIFT);
+		}
+		gridParent.ptr[i] = int32_t(i);
+	}
+	// Counting sort of the bodies by bucket, in body order within a bucket.
+	for (size_t k = 0; k <= buckets; k++) gridBucket.ptr[k] = 0;
+	for (size_t i = 0; i < count; i++) gridBucket.ptr[(cellBucket(gridCell.ptr + i * 3) & (buckets - 1)) + 1]++;
+	for (size_t k = 0; k < buckets; k++) gridBucket.ptr[k + 1] += gridBucket.ptr[k];
+	for (size_t k = 0; k <= buckets; k++) gridCursor.ptr[k] = gridBucket.ptr[k];
+	for (size_t i = 0; i < count; i++) gridBodies.ptr[gridCursor.ptr[cellBucket(gridCell.ptr + i * 3) & (buckets - 1)]++] = int32_t(i);
+	const double near = reach * reach;
+	size_t npairs = 0;
+	using netphys::keys::positional::part1by2;
+	for (size_t a = 0; a < count; a++) {
+		const int64_t *ca = gridCell.ptr + a * 3;
+		// Each axis spread once per offset; a cell's Morton bucket is then three ors (morton3D's layout).
+		uint32_t spread[3][3];
+		for (int axis = 0; axis < 3; axis++)
+			for (int o = 0; o < 3; o++) spread[axis][o] = part1by2(uint32_t(ca[axis] + o - 1) & 1023u) << (2 - axis);
+		// The half shell: the body's own cell and the 13 neighbours after it, so each pair of cells meets once.
+		for (int n = 13; n < 27; n++) {
+			const int ox = n % 3, oy = n / 3 % 3, oz = n / 9;
+			const int64_t c[3] = {ca[0] + ox - 1, ca[1] + oy - 1, ca[2] + oz - 1};
+			const size_t k = (spread[0][ox] | spread[1][oy] | spread[2][oz]) & (buckets - 1);
+			for (int32_t e = gridBucket.ptr[k]; e < gridBucket.ptr[k + 1]; e++) {
+				size_t b = size_t(gridBodies.ptr[e]);
+				const int64_t *cb = gridCell.ptr + b * 3;
+				if ((n == 13 && b <= a) || cb[0] != c[0] || cb[1] != c[1] || cb[2] != c[2]) continue;
+				const size_t lo = a < b ? a : b, hi = a < b ? b : a;
+				const double *pa = d + lo * BODY, *pb = d + hi * BODY;
+				double dx = cube_layout::cellDelta(pa, pb, 0), dy = cube_layout::cellDelta(pa, pb, 1),
+					dz = cube_layout::cellDelta(pa, pb, 2);
+				if (std::fabs(dx) < islandReach && std::fabs(dy) < islandReach && std::fabs(dz) < islandReach)
+					unite(int32_t(lo), int32_t(hi));
+				if (std::fabs(dx) < reach && dx * dx + dy * dy + dz * dz <= near) {
+					pairA.resize(npairs + 1);
+					pairB.resize(npairs + 1);
+					pairA.ptr[npairs] = int32_t(lo);
+					pairB.ptr[npairs] = int32_t(hi);
+					npairs++;
+				}
+			}
+		}
+	}
+	// Gauss-Seidel depends on the pair order and the grid cells move with the origin, so the pairs go to canonical
+	// (a, b) order: a stable counting sort by b, then by a (a radix sort with digits b and a).
+	pairTmpA.resize(npairs + 1);
+	pairTmpB.resize(npairs + 1);
+	pairCount.resize(count + 1);
+	for (int pass = 0; pass < 2; pass++) {
+		const int32_t *digit = pass == 0 ? pairB.ptr : pairA.ptr;
+		for (size_t k = 0; k <= count; k++) pairCount.ptr[k] = 0;
+		for (size_t e = 0; e < npairs; e++) pairCount.ptr[digit[e] + 1]++;
+		for (size_t k = 0; k < count; k++) pairCount.ptr[k + 1] += pairCount.ptr[k];
+		for (size_t e = 0; e < npairs; e++) {
+			int32_t slot = pairCount.ptr[digit[e]]++;
+			pairTmpA.ptr[slot] = pairA.ptr[e];
+			pairTmpB.ptr[slot] = pairB.ptr[e];
+		}
+		std::swap(pairA, pairTmpA);
+		std::swap(pairB, pairTmpB);
+	}
+	lean_object *pairs = lean_alloc_array(npairs, npairs);
+	for (size_t e = 0; e < npairs; e++)
+		lean_array_set_core(pairs, e, lean_box(size_t(pairA.ptr[e]) * 65536 + size_t(pairB.ptr[e])));
+	lean_object *island = lean_alloc_array(count, count);
+	for (size_t i = 0; i < count; i++) lean_array_set_core(island, i, lean_box(size_t(findRoot(int32_t(i)))));
+	lean_object *result = lean_alloc_ctor(0, 2, 0);
+	lean_ctor_set(result, 0, pairs);
+	lean_ctor_set(result, 1, island);
+	return result;
 }
