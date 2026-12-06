@@ -102,7 +102,9 @@ def evaluateCv : List SlangStmt :=
   let co := v "co"
   let row (j : E) (ja jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
-  [ let1 F3 "dla" (ld3 body (v "oa"))
+  [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
+  , let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
+  , let1 F3 "dla" (ld3 body (v "oa"))
   , let1 F3 "dlb" (ld3 body (v "ob"))
   , let1 F3 "daa" (ld3 body (v "oa" + u 20))
   , let1 F3 "dab" (ld3 body (v "ob" + u 20))
@@ -118,8 +120,6 @@ def evaluateHead : List SlangStmt :=
   [ let1 U "oa" (call "int" [contact co] * u 32)
   , let1 U "ob" (call "int" [contact (co + u 1)] * u 32)
   , let1 F3 "cn" (ld3 contact (co + u 2)), let1 F3 "ct1" (ld3 contact (co + u 5)), let1 F3 "ct2" (ld3 contact (co + u 8))
-  , let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
-  , let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
   , let1 F3 "cv" (f 0.0) ]
 
 /-- The clamped force fr of the record at `co` from cv, with its friction scale and bound. -/
