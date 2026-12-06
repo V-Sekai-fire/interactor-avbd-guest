@@ -277,6 +277,8 @@ def CHAIR_PERSON : Array (Int × Nat × Int) := Id.run do
   out := out.push (0, 7, 1)
   return out
 
+def THROW_SPEED : Float := 8.0
+
 /-- Cube i of a side^3 block (side the cube root of count), 2 cm vertical gaps. -/
 def blockPosition (i count : Nat) : V3 :=
   let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
@@ -301,7 +303,10 @@ def cpkPosition (i count : Nat) : V3 :=
 /-- Layouts 5 (a tower), 6 (a cube block), 7 (CHAIR_PERSON) and 8 (cpkPosition) for the frontier harness: 2 cm
     vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
-  if layout == 8 then cpkPosition i count
+  -- Layout 11: the 27-cube block, then one cube thrown down onto its centre from 30 cm above (see THROW_SPEED).
+  if layout == 11 then
+    if i < 27 then blockPosition i 27 else ⟨F_0_0, F_0_12 + 3.0 * F_0_22 + 0.3, F_0_0⟩
+  else if layout == 8 then cpkPosition i count
   else if layout == 7 then
     let (x, level, z) := CHAIR_PERSON[i]!
     -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
@@ -318,12 +323,14 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
   let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
     (originUm.2.2.fmod 1000000).toFloat * F_MICROMETRE⟩
-  let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
+  let count := if layout == 7 then CHAIR_PERSON.size else if layout == 11 then 28 else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
+    let base := if (layout >= 5 && layout <= 8) || layout == 11 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
+  -- The thrown cube's velocity: 8 m/s down, 12.5 cm a step, far past the contact margin.
+  if layout == 11 then s := s.set! (27 * BS + 8) (-THROW_SPEED)
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
   let iterations := if defect == 1 then 0 else ITERATIONS
   let margin := if defect == 2 then F_0_03 else MARGIN

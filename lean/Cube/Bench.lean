@@ -1,8 +1,9 @@
 import Cube.Engine
 
-/-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, 7 a person on a chair, anything else one level. -/
+/-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, 7 a person on a chair, 11 a cube thrown onto a block, anything else one level. -/
 def restLevel (layout count i : Nat) : Nat :=
-  if layout == 7 then (Cube.CHAIR_PERSON[i]!).2.1
+  if layout == 11 then (if i < 27 then i / 9 else 3)
+  else if layout == 7 then (Cube.CHAIR_PERSON[i]!).2.1
   else if layout == 8 then (i % 20) / 4
   else if layout == 5 then i
   else if layout == 6 then
