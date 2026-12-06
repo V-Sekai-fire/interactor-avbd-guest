@@ -12,7 +12,7 @@ solve and is bit-identical to `main` (digests in the bench reference unchanged).
 - **Mode 2, coloured Gauss-Seidel.** Bodies are coloured greedily in index order over the pair contacts (the
   floor is ignored). Each iteration sweeps colour by colour, and a contact reads the cache only when its other
   end has a later colour. This costs one exchange per colour per iteration. The colouring is deterministic, so
-  the answers are the same for any number of units; Kavosh Erkaman's post (after Vivace) colours randomly,
+  the answers are the same for any number of units; the erkaman.github.io post on Gauss-Seidel graph colouring (after Vivace) colours randomly,
   which would be deterministic only with a fixed seed.
 
 Measured (native, 8 seeds per level; `itsweep.txt`, `fr_*.txt`):
