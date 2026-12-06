@@ -883,7 +883,9 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
   wr3 (wr3 s (o + 7) lin) (o + 10) ang
 
 @[inline] def readU32 (b : ByteArray) (o : Nat) : Nat :=
-  (b.get! o).toNat ||| ((b.get! (o + 1)).toNat <<< 8) ||| ((b.get! (o + 2)).toNat <<< 16) ||| ((b.get! (o + 3)).toNat <<< 24)
+  -- In UInt32: a Nat shift goes through GMP.
+  ((b.get! o).toUInt32 ||| ((b.get! (o + 1)).toUInt32 <<< 8) ||| ((b.get! (o + 2)).toUInt32 <<< 16)
+    ||| ((b.get! (o + 3)).toUInt32 <<< 24)).toNat
 
 @[inline] def readF64 (b : ByteArray) (o : Nat) : Float := Id.run do
   let mut bits : UInt64 := 0
