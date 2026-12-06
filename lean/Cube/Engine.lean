@@ -213,6 +213,8 @@ structure World where
   sleep : Bool := false
   /-- Per cube, the speed of its hand (m/s) from the hand's pushed velocity; empty when no hold sample carried it. -/
   handSpeed : FloatArray := FloatArray.empty
+  /-- The smart objects in the world (layouts 7 and 12: the chair, then the person). -/
+  objects : Array PlacedObject := #[]
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -250,32 +252,112 @@ def jitter (seed i : Nat) : V3 × Q :=
     let yaw := (((r >>> 32) % 10001).toNat.toFloat - F_5000_0) * F_YAW_UNIT
     (⟨dx, F_0_0, dz⟩, ⟨(yaw * F_0_5).cos, F_0_0, (yaw * F_0_5).sin, F_0_0⟩)
 
-/-- Layout 7, a person seated on a chair, both of cubes (the rider-on-a-vehicle case, like a moped or a train seat):
-    (x, level, z) per cube, x and z in half-cube steps from the seat's centre, z positive towards the back. The chair
-    is legs, seat, back and armrests (32 cubes); the person is thighs on the seat, shins to the floor in front, torso,
-    arms on the armrests and a head (23 cubes). Every cube stands on a cube or the floor, so it all rests as one
-    island. -/
-def CHAIR_PERSON : Array (Int × Nat × Int) := Id.run do
-  let mut out : Array (Int × Nat × Int) := #[]
-  -- The chair: legs and seat, back, armrests.
+/-! ## Smart objects (layout 7)
+
+A smart object in the Sims sense: an object is its parts plus the interactions it advertises, each with a slot where
+its user goes; a user carries its own pose per interaction, relative to that slot. The scene is then "the person uses
+the chair's sit", so the person follows wherever the chair is placed (a rider on a moped, a passenger on a train).
+Everything is plain data — tuples that map one to one onto relations in the logic store. Positions are in half-cube
+steps across (x, z, z towards the object's back) and in levels up. -/
+
+/-- One cube of an object or a pose: half-cube steps across and levels up, from the object's anchor or the slot. -/
+abbrev Cell := Int × Int × Int
+
+/-- An interaction an object advertises: its name, the slot (anchor-relative), and the user's facing there in quarter
+    turns about +y (0 = facing -z, away from the back). -/
+structure Advert where
+  interaction : String
+  slot : Cell
+  facing : Nat
+
+/-- A smart object: its parts and what it advertises. -/
+structure SmartObject where
+  name : String
+  parts : Array Cell
+  adverts : Array Advert
+
+/-- A user's pose for an interaction: its parts relative to the slot, in the user's own frame. -/
+structure Pose where
+  interaction : String
+  parts : Array Cell
+
+/-- A quarter turn about +y, k times, of a cell (exact on the half-cube grid). -/
+def turnCell (k : Nat) (c : Cell) : Cell :=
+  let (x, y, z) := c
+  match k % 4 with
+  | 0 => (x, y, z) | 1 => (z, y, -x) | 2 => (-x, y, -z) | _ => (-z, y, x)
+
+def addCell (a b : Cell) : Cell := (a.1 + b.1, a.2.1 + b.2.1, a.2.2 + b.2.2)
+
+/-- The chair: legs and seat, back, armrests (32 cubes); it advertises sit, the slot on the seat's top. -/
+def CHAIR : SmartObject := Id.run do
+  let mut parts : Array Cell := #[]
   for level in [0:3] do
     for x in [-1, 1] do
-      for z in [-1, 1] do out := out.push (x, level, z)
+      for z in [-1, 1] do parts := parts.push (x, level, z)
   for level in [0:6] do
-    for x in [-1, 1] do out := out.push (x, level, 3)
+    for x in [-1, 1] do parts := parts.push (x, level, 3)
   for level in [0:4] do
-    for x in [-3, 3] do out := out.push (x, level, 1)
-  -- The person: thighs, shins, torso, arms, head.
+    for x in [-3, 3] do parts := parts.push (x, level, 1)
+  return { name := "chair", parts, adverts := #[{ interaction := "sit", slot := (0, 3, 0), facing := 0 }] }
+
+/-- The person's seated pose, relative to the slot: thighs on it, shins down to the floor in front, torso over the
+    back half, arms on the armrests, head (23 cubes). -/
+def SEATED : Pose := Id.run do
+  let mut parts : Array Cell := #[]
   for x in [-1, 1] do
-    for z in [-1, 1] do out := out.push (x, 3, z)
+    for z in [-1, 1] do parts := parts.push (x, 0, z)
   for level in [0:4] do
-    for x in [-1, 1] do out := out.push (x, level, -3)
+    for x in [-1, 1] do parts := parts.push (x, Int.ofNat level - 3, -3)
   for level in [4:7] do
-    for x in [-1, 1] do out := out.push (x, level, 1)
+    for x in [-1, 1] do parts := parts.push (x, Int.ofNat level - 3, 1)
   for level in [4:6] do
-    for x in [-3, 3] do out := out.push (x, level, 1)
-  out := out.push (0, 7, 1)
-  return out
+    for x in [-3, 3] do parts := parts.push (x, Int.ofNat level - 3, 1)
+  return { interaction := "sit", parts := parts.push (0, 4, 1) }
+
+/-- A user's cubes when it takes `pose` at the object placed at `anchor`, turned `turn` quarter turns: the advert's
+    slot and facing, then the pose. None when the object does not advertise the pose's interaction. -/
+def uses (obj : SmartObject) (anchor : Cell) (turn : Nat) (pose : Pose) : Option (Array Cell) :=
+  (obj.adverts.find? (·.interaction == pose.interaction)).map fun ad =>
+    pose.parts.map fun c => addCell anchor (turnCell turn (addCell ad.slot (turnCell ad.facing c)))
+
+/-- An object's own cubes placed at `anchor`, turned `turn` quarter turns. -/
+def placed (obj : SmartObject) (anchor : Cell) (turn : Nat) : Array Cell :=
+  obj.parts.map fun c => addCell anchor (turnCell turn c)
+
+/-- A scene of an object and its user: the object's cubes, then the user's (gid order). -/
+def useScene (obj : SmartObject) (anchor : Cell) (turn : Nat) (pose : Pose) : Array Cell :=
+  placed obj anchor turn ++ (uses obj anchor turn pose).getD #[]
+
+/-- The person standing, at its own anchor: a stable heap of its 23 cubes (two 3x3 levels and a cross on top). It
+    advertises nothing; it is the user. -/
+def PERSON : SmartObject := Id.run do
+  let mut parts : Array Cell := #[]
+  for level in [0:2] do
+    for z in [-2, 0, 2] do
+      for x in [-2, 0, 2] do parts := parts.push (x, level, z)
+  for c in [(0, 2, 0), (-2, 2, 0), (2, 2, 0), (0, 2, -2), (0, 2, 2)] do parts := parts.push c
+  return { name := "person", parts, adverts := #[] }
+
+/-- The object kinds a world can hold, and each kind's poses for the interactions it can use. -/
+def OBJECTS : Array SmartObject := #[CHAIR, PERSON]
+def POSES : Array (Array Pose) := #[#[], #[SEATED]]
+
+/-- A cell's position over the floor: 22.2 cm a cube (main's layout 7 spacing), 5 mm vertical gaps. -/
+def cellPosition (c : Cell) : V3 :=
+  ⟨Float.ofInt c.1 * F_0_5 * F_0_222, 0.105 + Float.ofInt c.2.1 * 0.205, Float.ofInt c.2.2 * F_0_5 * F_0_222⟩
+
+/-- An object in a world: its kind (OBJECTS) and its first body; its parts are the next bodies in order. -/
+structure PlacedObject where
+  kind : Nat
+  first : Nat
+
+/-- Layout 12: the person stands beside the chair, then uses its sit (op 5). -/
+def CHAIR_THEN_PERSON : Array Cell := placed CHAIR (0, 0, 0) 0 ++ placed PERSON (14, 0, 0) 0
+
+/-- Layout 7: the person uses the chair's sit, chair at the origin facing -z. Levels are non-negative here. -/
+def CHAIR_PERSON : Array (Int × Nat × Int) :=
+  (useScene CHAIR (0, 0, 0) 0 SEATED).map fun (x, y, z) => (x, y.toNat, z)
 
 /-- Cube i of a side^3 block (side the cube root of count), 2 cm vertical gaps. -/
 def blockPosition (i count : Nat) : V3 :=
@@ -303,10 +385,11 @@ def cpkPosition (i count : Nat) : V3 :=
 def harnessPosition (i count layout : Nat) : V3 :=
   if layout == 8 then cpkPosition i count
   else if layout == 7 then
-    let (x, level, z) := CHAIR_PERSON[i]!
     -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
     -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
-    ⟨Float.ofInt x * F_0_5 * F_0_222, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_222⟩
+    let (x, level, z) := CHAIR_PERSON[i]!
+    cellPosition (x, Int.ofNat level, z)
+  else if layout == 12 then cellPosition CHAIR_THEN_PERSON[i]!
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else blockPosition i count
 
@@ -318,10 +401,11 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
   let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
     (originUm.2.2.fmod 1000000).toFloat * F_MICROMETRE⟩
-  let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
+  let count := if layout == 7 then CHAIR_PERSON.size else if layout == 12 then CHAIR_THEN_PERSON.size
+    else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
+    let base := if (layout >= 5 && layout <= 8) || layout == 12 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
