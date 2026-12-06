@@ -31,6 +31,184 @@ def rotateFn (name : String) (inverse : Bool) : SlangFunctionDecl :=
       , let1 F3 "tq" (cross (v "uq") (v "p") * f 2.0)
       , .retExpr (v "p" + v "tq" * qw (v "q") + cross (v "uq") (v "tq")) ] }
 
+/-- A float3 picked by a runtime index 0..2. -/
+def pick3 (k : E) (a0 a1 a2 : E) : E := sel (eq k (u 0)) a0 (sel (eq k (u 1)) a1 a2)
+def polyAt (i : E) : E := .index (v "poly") i
+def unitAxis (k : Nat) : E :=
+  call "float3" [f (if k == 0 then 1.0 else 0.0), f (if k == 1 then 1.0 else 0.0), f (if k == 2 then 1.0 else 0.0)]
+def absDots (n : E) (pre : String) : E :=
+  call "abs" [dot n (v s!"{pre}0")] + call "abs" [dot n (v s!"{pre}1")] + call "abs" [dot n (v s!"{pre}2")]
+
+/-- Sutherland-Hodgman: clip the polygon in slot `src` (count nIn) to u * sign <= half on component k into slot
+    `dst`, then make it the input. -/
+def clipStmts (k : Nat) (sign : Float) (src dst : Nat) : List SlangStmt :=
+  let base (slot : Nat) (i : E) : E := u (slot * 48) + i * u 3
+  [ set (v "nOut") (u 0)
+  , forI "ci" (u 0) (v "nIn")
+      [ let1 U "cj" (sel (eq (v "ci" + u 1) (v "nIn")) (u 0) (v "ci" + u 1))
+      , let1 F3 "pa" (ld3 polyAt (base src (v "ci")))
+      , let1 F3 "pb" (ld3 polyAt (base src (v "cj")))
+      , let1 F "da" (comp (v "pa") k * f sign - v "half")
+      , let1 F "db" (comp (v "pb") k * f sign - v "half")
+      , .ifThen (le (v "da") (f 0.0))
+          (st3 polyAt (base dst (v "nOut")) (v "pa") ++ [set (v "nOut") (v "nOut" + u 1)]) []
+      , .ifThen (orE (andE (lt (v "da") (f 0.0)) (gt (v "db") (f 0.0))) (andE (gt (v "da") (f 0.0)) (lt (v "db") (f 0.0))))
+          ([let1 F "t" (v "da" / (v "da" - v "db"))]
+            ++ st3 polyAt (base dst (v "nOut")) (v "pa" + (v "pb" - v "pa") * v "t") ++ [set (v "nOut") (v "nOut" + u 1)]) [] ]
+  , set (v "nIn") (v "nOut") ]
+
+/-- One request of the current pair: normal nab from a to b, points on a and on b relative to a's position. -/
+def emitPair (nab xA xB : E) : List SlangStmt :=
+  let req (i : E) : E := .index (v "request") i
+  [ let1 U "wq" (v "nreq" * u 16)
+  , set (req (v "wq")) (call "float" [v "a"]), set (req (v "wq" + u 1)) (call "float" [v "b"]) ]
+  ++ st3 req (v "wq" + u 2) (-nab) ++ st3 req (v "wq" + u 5) xA ++ st3 req (v "wq" + u 8) (xB - v "d")
+  ++ st3 req (v "wq" + u 11) (-(v "d"))
+  ++ [ set (req (v "wq" + u 14)) (f 0.0), set (req (v "wq" + u 15)) (f 0.0)
+     , set (.index (v "oldRange") (v "nreq" * u 2)) (v "oldFirst")
+     , set (.index (v "oldRange") (v "nreq" * u 2 + u 1)) (v "oldCount")
+     , set (v "nreq") (v "nreq" + u 1), set (v "added") (v "added" + u 1) ]
+
+/-- The cube-cube narrowphase over the candidate pairs Lean's sweep queued (a < b, `pairIds`, and b's position less
+    a's in `pairIn`): separating axes, then one edge-edge point or the incident face clipped to the reference face,
+    reduced to at most four points; each point becomes a request, matched against last step's manifold of the pair
+    (`oldMan`, (key, first, count) sorted by key). The new manifolds go to `newMan` in pair order. Works in a's
+    frame, so only differences enter float. -/
+def pairPass : List SlangStmt :=
+  let half := v "half"
+  let margin := pv 0
+  let faceAxis (pre : String) (i : Nat) (other : String) (bias : E) (base : Nat) : SlangStmt :=
+    .ifThen (gt (call "abs" [dot (v "d") (v s!"{pre}{i}")] - half - half * absDots (v s!"{pre}{i}") other) (v "faceSep" + bias))
+      [ set (v "faceSep") (call "abs" [dot (v "d") (v s!"{pre}{i}")] - half - half * absDots (v s!"{pre}{i}") other)
+      , set (v "faceAxis") (u (base + i)) ] []
+  let edge (i j : Nat) : List SlangStmt :=
+    [ let1 F3 s!"l{i}{j}" (cross (v s!"ax{i}") (v s!"bx{j}"))
+    , .ifThen (gt (dot (v s!"l{i}{j}") (v s!"l{i}{j}")) (f 1.0e-6))
+        [ let1 F3 s!"en{i}{j}" (v s!"l{i}{j}" * (f 1.0 / call "sqrt" [dot (v s!"l{i}{j}") (v s!"l{i}{j}")]))
+        , let1 F s!"es{i}{j}" (call "abs" [dot (v "d") (v s!"en{i}{j}")] - half * absDots (v s!"en{i}{j}") "ax"
+            - half * absDots (v s!"en{i}{j}") "bx")
+        , .ifThen (gt (v s!"es{i}{j}") (v "edgeSep"))
+            [ set (v "edgeSep") (v s!"es{i}{j}"), set (v "edgeI") (u i), set (v "edgeJ") (u j)
+            , set (v "edgeN") (v s!"en{i}{j}") ] [] ] [] ]
+  let edgeCase : List SlangStmt :=
+    [ let1 F3 "en" (sel (lt (dot (v "d") (v "edgeN")) (f 0.0)) (-(v "edgeN")) (v "edgeN"))
+    , let1 F3 "ea" (f 0.0), let1 F3 "eb" (v "d") ]
+    ++ (List.range 3).map (fun k =>
+        .ifThen (.bin "!=" (v "edgeI") (u k))
+          [set (v "ea") (v "ea" + v s!"ax{k}" * sel (gt (dot (v s!"ax{k}") (v "en")) (f 0.0)) half (-half))] [])
+    ++ (List.range 3).map (fun k =>
+        .ifThen (.bin "!=" (v "edgeJ") (u k))
+          [set (v "eb") (v "eb" + v s!"bx{k}" * sel (gt (dot (v s!"bx{k}") (v "en")) (f 0.0)) (-half) half)] [])
+    ++ [ let1 F3 "ua" (pick3 (v "edgeI") (v "ax0") (v "ax1") (v "ax2"))
+       , let1 F3 "ub" (pick3 (v "edgeJ") (v "bx0") (v "bx1") (v "bx2"))
+       , let1 F3 "er" (v "ea" - v "eb")
+       , let1 F "ee" (dot (v "ua") (v "ub")), let1 F "ef" (dot (v "ub") (v "er")), let1 F "ec" (dot (v "ua") (v "er"))
+       , let1 F "den" (f 1.0 - v "ee" * v "ee")
+       , let1 F "sa" (sel (gt (v "den") (f 1.0e-9)) ((v "ee" * v "ef" - v "ec") / v "den") (f 0.0))
+       , set (v "sa") (call "max" [-half, call "min" [half, v "sa"]])
+       , let1 F "sb" (call "max" [-half, call "min" [half, v "ee" * v "sa" + v "ef"]]) ]
+    ++ emitPair (v "en") (v "ea" + v "ua" * v "sa") (v "eb" + v "ub" * v "sb")
+  let rx (k : E) : E := sel (v "refIsA") (pick3 k (v "ax0") (v "ax1") (v "ax2")) (pick3 k (v "bx0") (v "bx1") (v "bx2"))
+  let ix (k : E) : E := sel (v "refIsA") (pick3 k (v "bx0") (v "bx1") (v "bx2")) (pick3 k (v "ax0") (v "ax1") (v "ax2"))
+  let next (k : E) (by_ : Nat) : E := .bin "%" (k + u by_) (u 3)
+  let keptAt (i : E) : E := u 96 + i * u 3
+  let faceCase : List SlangStmt :=
+    [ let1 (.scalar .bool) "refIsA" (lt (v "faceAxis") (u 3))
+    , let1 U "fk" (.bin "%" (v "faceAxis") (u 3))
+    , let1 F3 "cRef" (sel (v "refIsA") (f 0.0) (v "d"))
+    , let1 F3 "cInc" (sel (v "refIsA") (v "d") (f 0.0))
+    , let1 F3 "rk" (rx (v "fk"))
+    , let1 F3 "fn0" (sel (lt (dot (v "cInc" - v "cRef") (v "rk")) (f 0.0)) (-(v "rk")) (v "rk"))
+    , let1 U "best" (u 0), let1 F "bestDot" (f 0.0) ]
+    ++ (List.range 3).map (fun i =>
+        .ifThen (gt (call "abs" [dot (ix (u i)) (v "fn0")]) (v "bestDot"))
+          [set (v "bestDot") (call "abs" [dot (ix (u i)) (v "fn0")]), set (v "best") (u i)] [])
+    ++ [ let1 F3 "ib" (ix (v "best"))
+       , let1 F3 "fnI" (sel (gt (dot (v "ib") (v "fn0")) (f 0.0)) (-(v "ib")) (v "ib"))
+       , let1 F3 "fc" (v "cInc" + v "fnI" * half)
+       , let1 F3 "fu" (ix (next (v "best") 1)), let1 F3 "fv" (ix (next (v "best") 2))
+       , let1 F3 "r1" (rx (next (v "fk") 1)), let1 F3 "r2" (rx (next (v "fk") 2))
+       , let1 F3 "rc" (v "cRef" + v "fn0" * half) ]
+    ++ ([(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].zip (List.range 4)).foldr (fun ((su, sv), i) acc =>
+        [ let1 F3 s!"q{i}" (v "fc" + v "fu" * (f su * half) + v "fv" * (f sv * half) - v "rc") ]
+        ++ st3 polyAt (u (i * 3)) (call "float3" [dot (v s!"q{i}") (v "r1"), dot (v s!"q{i}") (v "r2"), dot (v s!"q{i}") (v "fn0")])
+        ++ acc) []
+    ++ [ let1 U "nIn" (u 4), let1 U "nOut" (u 0) ]
+    ++ clipStmts 0 1.0 0 1 ++ clipStmts 0 (-1.0) 1 0 ++ clipStmts 1 1.0 0 1 ++ clipStmts 1 (-1.0) 1 0
+    -- Keep the points within the margin, then at most four: the extremes along u + v, -(u + v), u - v, v - u.
+    ++ [ let1 U "nk" (u 0)
+       , forI "ci" (u 0) (v "nIn")
+           [ let1 F3 "pk" (ld3 polyAt (v "ci" * u 3))
+           , .ifThen (lt (mem (v "pk") "z") margin)
+               (st3 polyAt (keptAt (v "nk")) (v "pk") ++ [set (v "nk") (v "nk" + u 1)]) [] ]
+       , let1 U "npick" (u 0)
+       , .ifThen (gt (v "nk") (u 4))
+           ((List.range 4).foldr (fun dir acc =>
+              let value (p : E) : E := match dir with
+                | 0 => mem p "x" + mem p "y"
+                | 1 => -(mem p "x" + mem p "y")
+                | 2 => mem p "x" - mem p "y"
+                | _ => mem p "y" - mem p "x"
+              [ let1 U s!"bi{dir}" (u 0), let1 F s!"bv{dir}" (f (-1.0e30))
+              , forI "ci" (u 0) (v "nk")
+                  [ let1 F3 "pk" (ld3 polyAt (keptAt (v "ci")))
+                  , .ifThen (gt (value (v "pk")) (v s!"bv{dir}")) [set (v s!"bv{dir}") (value (v "pk")), set (v s!"bi{dir}") (v "ci")] [] ]
+              , let1 U s!"dup{dir}" (u 0)
+              , forI "cj" (u 0) (v "npick")
+                  [.ifThen (eq (call "int" [polyAt (u 150 + v "cj")]) (v s!"bi{dir}")) [set (v s!"dup{dir}") (u 1)] []]
+              , .ifThen (eq (v s!"dup{dir}") (u 0))
+                  [set (polyAt (u 150 + v "npick")) (call "float" [v s!"bi{dir}"]), set (v "npick") (v "npick" + u 1)] [] ]
+              ++ acc) [])
+           [ forI "ci" (u 0) (v "nk") [set (polyAt (u 150 + v "ci")) (call "float" [v "ci"])], set (v "npick") (v "nk") ]
+       , let1 F3 "nab" (sel (v "refIsA") (v "fn0") (-(v "fn0")))
+       , forI "ci" (u 0) (v "npick")
+           ([ let1 F3 "pk" (ld3 polyAt (keptAt (call "int" [polyAt (u 150 + v "ci")])))
+            , let1 F3 "onRef" (v "rc" + v "r1" * mem (v "pk") "x" + v "r2" * mem (v "pk") "y")
+            , let1 F3 "onInc" (v "onRef" + v "fn0" * mem (v "pk") "z")
+            , let1 F3 "xa" (sel (v "refIsA") (v "onRef") (v "onInc"))
+            , let1 F3 "xb" (sel (v "refIsA") (v "onInc") (v "onRef")) ]
+            ++ emitPair (v "nab") (v "xa") (v "xb")) ]
+  [ let1 U "nreq" (u 0), let1 U "nman" (u 0)
+  , let1 F "half" (pv 8)
+  , let1 U "npairs" (call "int" [.index (v "sizes") (u 0)])
+  , let1 U "ncount" (call "int" [.index (v "sizes") (u 1)])
+  , let1 U "nold" (call "int" [.index (v "sizes") (u 2)])
+  , forI "pi" (u 0) (v "npairs") (
+      [ let1 U "a" (call "int" [.index (v "pairIds") (v "pi" * u 2)])
+      , let1 U "b" (call "int" [.index (v "pairIds") (v "pi" * u 2 + u 1)])
+      , let1 F3 "d" (mem (.index (v "pairIn") (v "pi")) "xyz")
+      , let1 F4 "qa" (.index (v "rotation") (v "a"))
+      , let1 F4 "qb" (.index (v "rotation") (v "b")) ]
+      ++ (List.range 3).map (fun k => let1 F3 s!"ax{k}" (call "rotate" [v "qa", unitAxis k]))
+      ++ (List.range 3).map (fun k => let1 F3 s!"bx{k}" (call "rotate" [v "qb", unitAxis k]))
+      ++ [ let1 F "faceSep" (f (-1.0e30)), let1 U "faceAxis" (u 0) ]
+      ++ (List.range 3).map (fun i => faceAxis "ax" i "bx" (f 0.0) 0)
+      ++ (List.range 3).map (fun i => faceAxis "bx" i "ax" (f 0.0005) 3)
+      ++ [ .ifThen (le (v "faceSep") margin) (
+          [ let1 F "edgeSep" (f (-1.0e30)), let1 U "edgeI" (u 0), let1 U "edgeJ" (u 0), let1 F3 "edgeN" (f 0.0) ]
+          ++ ((List.range 3).foldr (fun i acc => (List.range 3).foldr (fun j acc2 => edge i j ++ acc2) acc) [])
+          ++ [ .ifThen (le (v "edgeSep") margin) (
+              [ let1 U "key" ((v "a" + u 1) * (v "ncount" + u 1) + v "b")
+              , let1 U "oldFirst" (u 0), let1 U "oldCount" (u 0)
+              , let1 U "lo" (u 0), let1 U "hi" (v "nold")
+              , .whileLoop (lt (v "lo") (v "hi"))
+                  [ let1 U "mid" ((v "lo" + v "hi") / u 2)
+                  , let1 U "mk" (call "int" [.index (v "oldMan") (v "mid" * u 3)])
+                  , .ifThen (eq (v "mk") (v "key"))
+                      [ set (v "oldFirst") (call "int" [.index (v "oldMan") (v "mid" * u 3 + u 1)])
+                      , set (v "oldCount") (call "int" [.index (v "oldMan") (v "mid" * u 3 + u 2)])
+                      , set (v "lo") (v "hi") ]
+                      [.ifThen (lt (v "mk") (v "key")) [set (v "lo") (v "mid" + u 1)] [set (v "hi") (v "mid")]] ]
+              , let1 U "first" (v "nreq"), let1 U "added" (u 0)
+              , .ifThen (gt (v "edgeSep") (v "faceSep" + f 0.01)) edgeCase faceCase
+              , .ifThen (gt (v "added") (u 0))
+                  [ set (.index (v "newMan") (v "nman" * u 3)) (v "key")
+                  , set (.index (v "newMan") (v "nman" * u 3 + u 1)) (v "first")
+                  , set (.index (v "newMan") (v "nman" * u 3 + u 2)) (v "added")
+                  , set (v "nman") (v "nman" + u 1) ] [] ]) [] ]) [] ])
+  , set (.index (v "sizes") (u 0)) (v "nreq")
+  , set (.index (v "sizes") (u 3)) (v "nman") ]
+
 /-- The floor narrowphase, before the records: each cube's corners below the margin over the floor plane y = 0, at
     most four in corner order, appended as requests after the pair requests Lean queued, each matched against the
     cube's floor contacts of last step (`oldFloor`, first and count per cube). `floorIn` holds per cube its position
@@ -39,7 +217,7 @@ def floorPass : List SlangStmt :=
   let req (i : E) : E := .index (v "request") i
   let half := pv 8
   let axis (bit : E) : E := sel (eq bit (u 0)) half (-half)
-  [ let1 U "nreq" (call "int" [.index (v "sizes") (u 0)])
+  [ set (v "nreq") (call "int" [.index (v "sizes") (u 0)])
   , let1 U "ncubes" (call "int" [.index (v "sizes") (u 1)])
   , forI "i" (u 0) (v "ncubes")
       [ let1 F4 "fin" (.index (v "floorIn") (v "i"))
@@ -147,13 +325,15 @@ def buildFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body := (([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map (fun k => let1 F s!"p{k}" (param k)))
-      ++ [let1 U "npair" (call "int" [.index (v "sizes") (u 0)])] ++ floorPass
+      ++ pairPass ++ [let1 U "npair" (call "int" [.index (v "sizes") (u 0)])] ++ floorPass
       ++ [ forI "r" (u 0) (v "npair") (record false), forI "r" (v "npair") (v "nreq") (record true) ] }
 
 def contactsModule : SlangShaderModule :=
   { globals := [ bnd 0 "request" (.rwBuf F), bnd 1 "oldRange" (.rwBuf U), bnd 2 "rotation" (.roBuf F4),
                  bnd 3 "old" (.roBuf F), bnd 4 "out" (.rwBuf F), bnd 5 "sizes" (.rwBuf U), bnd 6 "params" (.roBuf F),
-                 bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U) ]
+                 bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U),
+                 bnd 10 "pairIds" (.roBuf U), bnd 11 "pairIn" (.roBuf F4), bnd 12 "oldMan" (.roBuf U),
+                 bnd 13 "newMan" (.rwBuf U), bnd 14 "poly" (.rwBuf F) ]
     functions := [rotateFn "rotate" false, rotateFn "rotateInverse" true, buildFn] }
 
 end AvbdSlang

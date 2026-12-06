@@ -18,8 +18,6 @@ def F_0_101 : Float := 0.101
 def F_0_12 : Float := 0.12
 def F_0_201 : Float := 0.201
 def F_0_03 : Float := 0.03
-def F_0_0005 : Float := 0.0005
-def F_0_01 : Float := 0.01
 def F_0_1 : Float := 0.1
 def F_0_11 : Float := 0.11
 def F_0_175 : Float := 0.175
@@ -32,10 +30,7 @@ def F_0_4 : Float := 0.4
 def F_0_5 : Float := 0.5
 def F_100_0 : Float := 100.0
 def F_1_0 : Float := 1.0
-def F_1_0e30 : Float := 1.0e30
 def F_1_0em300 : Float := 1.0e-300
-def F_1_0em6 : Float := 1.0e-6
-def F_1_0em9 : Float := 1.0e-9
 def F_200_0 : Float := 200.0
 def F_2_0 : Float := 2.0
 def F_2_5em5 : Float := 2.5e-5
@@ -173,8 +168,9 @@ structure World where
   count : Nat
   contacts : Nat
   order : Array Nat
-  /-- Last step's manifolds, sorted: key * 2^32 + first contact * 16 + contact count. -/
-  manifolds : Array Nat
+  /-- Last step's manifolds as int32 (key, first contact, contact count), sorted by key; the contact kernel matches
+      against them. -/
+  manifolds : ByteArray
   island : Array Nat
   contactsLastStep : Nat
   forced : Array Bool
@@ -254,37 +250,20 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let iterations := if defect == 1 then 0 else ITERATIONS
   let margin := if defect == 2 then F_0_03 else MARGIN
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
-  let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
+  let world : World := World.mk s count 0 (Array.range count) ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
     iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty
   return world
 
 /-! ## Contacts -/
 
-/-- Giles' orthonormal basis: the normal, then two tangents. -/
-@[inline] def tangents (n : V3) : V3 × V3 :=
-  let t : V3 := if n.x.abs > n.z.abs then ⟨-n.y, n.x, F_0_0⟩ else ⟨F_0_0, -n.z, n.y⟩
-  let t := t * (F_1_0 / (t.dot t).sqrt)
-  (t, n.cross t)
-
-/-- Queues one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b, with
-    the range of last step's contacts of its manifold to match; the contact kernel (slang/AvbdSlang/Contacts.lean)
-    turns each request into its record: anchors, warm start, basis, C0 and Jacobians. -/
-@[extern "cube_push_request"] opaque pushRequest (s : FloatArray) (a b : @& Nat) (nx ny nz ax ay az bx by_ bz : Float)
-  (oldFirst oldCount : @& Nat) : FloatArray
-
-def pushContact (_margin _penaltyMin : Float) (_old : FloatArray) (_oldBase oldFirst oldCount : Nat) (s : FloatArray)
-    (a b : Nat) (nab xA xB : V3) : FloatArray :=
-  pushRequest s a b nab.x nab.y nab.z xA.x xA.y xA.z xB.x xB.y xB.z oldFirst oldCount
-
-def REQUEST : Nat := 13
-
 @[extern "cube_float_prefix"] opaque floatPrefix (s : @& FloatArray) (n capacity : USize) : FloatArray
 
-/-- The contact kernel: the floor narrowphase (appending its contacts after the pair requests), then every record.
-    Returns the records and each cube's floor contacts (first, count). -/
-@[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old oldFloor : @& ByteArray)
-  (count oldContacts requests : USize) (params : @& FloatArray) : ByteArray × ByteArray
+/-- The contact kernel: the cube-cube narrowphase of the candidate pairs (packed a * 65536 + b, a < b), the floor
+    narrowphase after them, then every record. Returns the records, each cube's floor contacts (first, count), and
+    the touching pairs' manifolds, sorted. -/
+@[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old oldFloor oldManifolds : @& ByteArray)
+  (pairs : @& Array Nat) (count oldContacts : USize) (params : @& FloatArray) : ByteArray × ByteArray × ByteArray
 
 /-- The records as doubles after the body state, for the oracle, and back. -/
 @[extern "cube_append_records"] opaque appendRecords (s : FloatArray) (records : @& ByteArray) : FloatArray
@@ -293,191 +272,11 @@ def REQUEST : Nat := 13
 def contactParams (margin penaltyMin : Float) : FloatArray :=
   ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF]⟩
 
-/-- A manifold's sorted entry: key in the high bits, first contact and count below. Built in UInt64, since a Nat
-    shift by 32 goes through GMP. -/
-@[inline] def manifoldEntry (key first added : Nat) : Nat :=
-  ((key.toUInt64 <<< 32) + (first.toUInt64 <<< 4) + added.toUInt64).toNat
-
-/-- Binary search of last step's manifolds for key; returns its packed entry, or 0 (which unpacks to (0, 0)) when
-    absent, so the search allocates no pair. -/
-partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat :=
-  if lo >= hi then 0
-  else
-    let mid := (lo + hi) / 2
-    let e := manifolds[mid]!
-    let k := e >>> 32
-    if k == key then e
-    else if k < key then findManifold manifolds key (mid + 1) hi
-    else findManifold manifolds key lo mid
-
 structure Gen where
-  s : FloatArray
-  manifolds : Array Nat
-  contacts : Nat
+  /-- Candidate cube pairs for the contact kernel, packed a * 65536 + b with a < b. -/
+  pairs : Array Nat
   /-- Island union-find parents, carried here so the sweep returns one object rather than a pair. -/
   parent : Array Nat
-
-/-- Clip a polygon of (u, v, depth) points to u * sign <= HALF on component k (0 = u, 1 = v). -/
-def clip (poly : Array V3) (k : Nat) (sign : Float) : Array V3 := Id.run do
-  let n := poly.size
-  if n == 0 then return poly
-  let mut out : Array V3 := Array.emptyWithCapacity 8
-  for i in [0:n] do
-    let a := poly[i]!
-    let b := poly[(i + 1) % n]!
-    let da := (if k == 0 then a.x else a.y) * sign - HALF
-    let db := (if k == 0 then b.x else b.y) * sign - HALF
-    if da <= F_0_0 then out := out.push a
-    if (da < F_0_0 && db > F_0_0) || (da > F_0_0 && db < F_0_0) then
-      let t := da / (da - db)
-      out := out.push (a + (b - a) * t)
-  return out
-
-/-- Separating-axis test and manifold between cubes a < b. -/
-def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
-  let ⟨s0, manifolds0, contacts0, parent0⟩ := g
-  let oa := a * BS
-  let ob := b * BS
-  -- The bounding-sphere rejection in scalars, so a pair that cannot touch allocates nothing.
-  let dx := s0.get! ob - s0.get! oa
-  let dy := s0.get! (ob + 1) - s0.get! (oa + 1)
-  let dz := s0.get! (ob + 2) - s0.get! (oa + 2)
-  if dx * dx + dy * dy + dz * dz > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then
-    return ⟨s0, manifolds0, contacts0, parent0⟩
-  let ca := rd3 s0 oa
-  let cb := rd3 s0 ob
-  let d := cb - ca
-  let qa := rdQ s0 (oa + 3)
-  let qb := rdQ s0 (ob + 3)
-  let ax := #[axis qa 0, axis qa 1, axis qa 2]
-  let bx := #[axis qb 0, axis qb 1, axis qb 2]
-  -- Face axes of a, then of b.
-  let mut faceSep := -F_1_0e30
-  let mut faceAxis := 0 -- 0..2 a, 3..5 b
-  for i in [0:3] do
-    let n := ax[i]!
-    let sep := (d.dot n).abs - HALF - HALF * ((n.dot bx[0]!).abs + (n.dot bx[1]!).abs + (n.dot bx[2]!).abs)
-    if sep > faceSep then
-      faceSep := sep
-      faceAxis := i
-  for i in [0:3] do
-    let n := bx[i]!
-    let sep := (d.dot n).abs - HALF - HALF * ((n.dot ax[0]!).abs + (n.dot ax[1]!).abs + (n.dot ax[2]!).abs)
-    if sep > faceSep + F_0_0005 then
-      faceSep := sep
-      faceAxis := 3 + i
-  if faceSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
-  let mut edgeSep := -F_1_0e30
-  let mut edgeI := 0
-  let mut edgeJ := 0
-  let mut edgeN : V3 := V3.zero
-  for i in [0:3] do
-    for j in [0:3] do
-      let l := ax[i]!.cross bx[j]!
-      let len2 := l.dot l
-      if len2 > F_1_0em6 then
-        let n := l * (F_1_0 / len2.sqrt)
-        let sep := (d.dot n).abs - HALF * ((n.dot ax[0]!).abs + (n.dot ax[1]!).abs + (n.dot ax[2]!).abs)
-          - HALF * ((n.dot bx[0]!).abs + (n.dot bx[1]!).abs + (n.dot bx[2]!).abs)
-        if sep > edgeSep then
-          edgeSep := sep
-          edgeI := i
-          edgeJ := j
-          edgeN := n
-  if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
-  let key := (a + 1) * (w.count + 1) + b
-  let found := findManifold w.manifolds key 0 w.manifolds.size
-  let oldFirst := (found >>> 4) % 268435456
-  let oldCount := found % 16
-  let oldBase := (w.count + 1) * BS
-  let first := contacts0
-  let mut s := s0
-  let mut added := 0
-  if edgeSep > faceSep + F_0_01 then
-    -- Edge against edge: one point between the two closest edges.
-    let n := if d.dot edgeN < F_0_0 then -edgeN else edgeN
-    let mut pa := ca
-    let mut pb := cb
-    for k in [0:3] do
-      if k != edgeI then
-        let e := ax[k]!
-        pa := pa + e * (if e.dot n > F_0_0 then HALF else -HALF)
-      if k != edgeJ then
-        let e := bx[k]!
-        pb := pb + e * (if e.dot n > F_0_0 then -HALF else HALF)
-    let ua := ax[edgeI]!
-    let ub := bx[edgeJ]!
-    let r := pa - pb
-    let e := ua.dot ub
-    let f := ub.dot r
-    let c := ua.dot r
-    let den := F_1_0 - e * e
-    let sa := if den > F_1_0em9 then (e * f - c) / den else F_0_0
-    let sa := max (-HALF) (min HALF sa)
-    let sb := max (-HALF) (min HALF (e * sa + f))
-    let xa := pa + ua * sa
-    let xb := pb + ub * sb
-    s := pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b n xa xb
-    added := 1
-  else
-    -- Face against face: clip the incident face to the reference face.
-    let refIsA := faceAxis < 3
-    let k := faceAxis % 3
-    let rx := if refIsA then ax else bx
-    let ix := if refIsA then bx else ax
-    let cRef := if refIsA then ca else cb
-    let cInc := if refIsA then cb else ca
-    let toInc := cInc - cRef
-    let n := if toInc.dot rx[k]! < F_0_0 then -rx[k]! else rx[k]! -- out of the reference face
-    let mut best := 0
-    let mut bestDot := F_0_0
-    for i in [0:3] do
-      let v := (ix[i]!.dot n).abs
-      if v > bestDot then
-        bestDot := v
-        best := i
-    let fn := if ix[best]!.dot n > F_0_0 then -ix[best]! else ix[best]!
-    let fc := cInc + fn * HALF
-    let u := ix[(best + 1) % 3]!
-    let v := ix[(best + 2) % 3]!
-    let r1 := rx[(k + 1) % 3]!
-    let r2 := rx[(k + 2) % 3]!
-    let rc := cRef + n * HALF
-    let toFace (p : V3) : V3 := let q := p - rc; ⟨q.dot r1, q.dot r2, q.dot n⟩
-    let poly := #[toFace (fc + u * HALF + v * HALF), toFace (fc - u * HALF + v * HALF),
-      toFace (fc - u * HALF - v * HALF), toFace (fc + u * HALF - v * HALF)]
-    let poly := clip (clip (clip (clip poly 0 F_1_0) 0 (-F_1_0)) 1 F_1_0) 1 (-F_1_0)
-    -- Keep the points within the margin, then at most four: the extremes along u + v and u - v.
-    let mut kept : Array V3 := #[]
-    for p in poly do
-      if p.z < w.margin then kept := kept.push p
-    if kept.size > 4 then
-      let mut pick : Array Nat := #[]
-      for dir in [0:4] do
-        let mut bi := 0
-        let mut bv := -F_1_0e30
-        for i in [0:kept.size] do
-          let p := kept[i]!
-          let val := match dir with
-            | 0 => p.x + p.y
-            | 1 => -(p.x + p.y)
-            | 2 => p.x - p.y
-            | _ => p.y - p.x
-          if val > bv then
-            bv := val
-            bi := i
-        if !pick.contains bi then pick := pick.push bi
-      kept := pick.map (fun i => kept[i]!)
-    -- Normal from a to b.
-    let nab := if refIsA then n else -n
-    for p in kept do
-      let onReference := rc + r1 * p.x + r2 * p.y
-      let onIncident := onReference + n * p.z
-      s := if refIsA then pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onReference onIncident
-        else pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
-      added := added + 1
-  let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
-  return ⟨s, manifolds, contacts0 + added, parent0⟩
 
 /-! ## Solver -/
 
@@ -689,16 +488,6 @@ def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
   wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
 
-/-- Insertion sort of the manifold entries: the floor ones arrive sorted, so only pair entries move. -/
-partial def insertEntry (a : Array Nat) (e : Nat) (j : Nat) : Array Nat :=
-  if j > 0 && a[j - 1]! > e then insertEntry (a.set! j a[j - 1]!) e (j - 1) else a.set! j e
-
-def sortManifolds (m : Array Nat) : Array Nat := Id.run do
-  let mut m := m
-  for i in [1:m.size] do
-    m := insertEntry m m[i]! i
-  return m
-
 /-- Insertion step: shifts the entries above slot j whose x exceeds the key's right, then places the key. A recursive
     function rather than a `while`, which would box its captured locals every pass. -/
 partial def insertAt (s : FloatArray) (key : Nat) (x : Float) (order : Array Nat) (j : Nat) : Array Nat :=
@@ -739,47 +528,44 @@ partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : 
   let b := order[ib]!
   let oa := a * BS
   let ob := b * BS
-  let xa := g.s.get! oa
-  if !(g.s.get! ob - xa < window) then g else
-  let dx := g.s.get! ob - xa
-  let dy := g.s.get! (ob + 1) - g.s.get! (oa + 1)
-  let dz := g.s.get! (ob + 2) - g.s.get! (oa + 2)
+  let xa := w.s.get! oa
+  if !(w.s.get! ob - xa < window) then g else
+  let dx := w.s.get! ob - xa
+  let dy := w.s.get! (ob + 1) - w.s.get! (oa + 1)
+  let dz := w.s.get! (ob + 2) - w.s.get! (oa + 2)
   let g := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then
-      let ⟨gs, gm, gc, gp⟩ := g
-      ⟨gs, gm, gc, unite gp a b⟩
+      ⟨g.pairs, unite g.parent a b⟩
     else g
-  -- cubeContacts' bounding-sphere rejection, here so a far pair costs no call (the swapped difference only flips
-  -- sign, so the squares are the same).
+  -- The bounding-sphere rejection, so the kernel sees only pairs that can touch.
   let near := dx * dx + dy * dy + dz * dz <= (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin)
-  let g := if dx.abs < reach && near then (if a < b then cubeContacts w g a b else cubeContacts w g b a) else g
+  let g := if dx.abs < reach && near then
+      ⟨g.pairs.push (if a < b then a * 65536 + b else b * 65536 + a), g.parent⟩
+    else g
   sweep w order count reach window a (ib + 1) g
 
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
-  -- The new state: the body region, then this step's contacts.
-  -- Room for last step's request count twice over, so the pushes below rarely regrow it.
-  let ns := floatPrefix w.s bodyEnd.toUSize (bodyEnd + (2 * w.contacts + 8) * REQUEST).toUSize
+  let ns := floatPrefix w.s bodyEnd.toUSize bodyEnd.toUSize
   let order := sortOrder ns w.order
   let old := w
-  let mut g : Gen := ⟨ns, Array.emptyWithCapacity (count * 2), 0, Array.range count⟩
+  let mut g : Gen := ⟨Array.emptyWithCapacity (count * 4), Array.range count⟩
   let reach := F_2_0 * BOUND + w.margin
   for ia in [0:count] do
     g := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g
   let parent := g.parent
   let island := (Array.range count).map (fun i => unionFind parent i)
-  let manifolds := sortManifolds g.manifolds
-  let (records, floorRanges) := buildContacts g.s w.records w.floorRanges count.toUSize w.contacts.toUSize
-    g.contacts.toUSize (contactParams w.margin w.penaltyMin)
+  let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds g.pairs count.toUSize
+    w.contacts.toUSize (contactParams w.margin w.penaltyMin)
   let contacts := records.size / (CS * 4)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
     -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
-    let (s, records) := avbdSolve g.s records count.toUSize contacts.toUSize w.iterations.toUSize
+    let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
       (kernelParams w.beta w.gravity)
     return { w with s, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
   -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
-  let mut s := appendRecords (floatPrefix g.s bodyEnd.toUSize bodyEnd.toUSize) records
+  let mut s := appendRecords ns records
   s := forRange (beginStep w.gravity) 0 count s
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
   let mut counts := Array.replicate (count + 2) 0
