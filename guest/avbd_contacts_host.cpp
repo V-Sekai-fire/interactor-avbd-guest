@@ -137,3 +137,23 @@ extern "C" lean_obj_res cube_records_of(b_lean_obj_arg state, size_t start, size
 	for (size_t i = 0; i < n; i++) f[i] = float(d[i]);
 	return r;
 }
+
+// One request's 13 doubles appended at once, in place when the array is exclusive and has room.
+extern "C" lean_obj_res cube_push_request(lean_obj_arg s, b_lean_obj_arg a, b_lean_obj_arg b, double nx, double ny,
+		double nz, double ax, double ay, double az, double bx, double by, double bz, b_lean_obj_arg oldFirst,
+		b_lean_obj_arg oldCount) {
+	size_t n = lean_sarray_size(s);
+	if (!lean_is_exclusive(s) || n + REQUEST > lean_sarray_capacity(s)) {
+		size_t cap = (n + REQUEST) * 2;
+		lean_object *r = lean_alloc_sarray(sizeof(double), n, cap);
+		memcpy(lean_float_array_cptr(r), lean_float_array_cptr(s), n * sizeof(double));
+		lean_dec(s);
+		s = r;
+	}
+	double *t = lean_float_array_cptr(s) + n;
+	t[0] = double(uint64_t(lean_unbox(a))); t[1] = double(uint64_t(lean_unbox(b)));
+	t[2] = nx; t[3] = ny; t[4] = nz; t[5] = ax; t[6] = ay; t[7] = az; t[8] = bx; t[9] = by; t[10] = bz;
+	t[11] = double(uint64_t(lean_unbox(oldFirst))); t[12] = double(uint64_t(lean_unbox(oldCount)));
+	lean_to_sarray(s)->m_size = n + REQUEST;
+	return s;
+}

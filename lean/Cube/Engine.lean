@@ -268,11 +268,8 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 /-- Queues one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b, with
     the range of last step's contacts of its manifold to match; the contact kernel (slang/AvbdSlang/Contacts.lean)
     turns each request into its record: anchors, warm start, basis, C0 and Jacobians. -/
-@[inline] def pushRequest (s : FloatArray) (a b : Nat) (nx ny nz ax ay az bx by_ bz : Float) (oldFirst oldCount : Nat)
-    : FloatArray :=
-  let s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
-  let s := ((((((((s.push nx).push ny).push nz).push ax).push ay).push az).push bx).push by_).push bz
-  (s.push oldFirst.toUInt64.toFloat).push oldCount.toUInt64.toFloat
+@[extern "cube_push_request"] opaque pushRequest (s : FloatArray) (a b : @& Nat) (nx ny nz ax ay az bx by_ bz : Float)
+  (oldFirst oldCount : @& Nat) : FloatArray
 
 def pushContact (_margin _penaltyMin : Float) (_old : FloatArray) (_oldBase oldFirst oldCount : Nat) (s : FloatArray)
     (a b : Nat) (nab xA xB : V3) : FloatArray :=
