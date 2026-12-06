@@ -317,6 +317,9 @@ def stampPass (floor : Bool) (lo hi : E) (names : List String) (grad : Option St
 def pass2Entries : List String :=
   ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
 
+def blockOf (i : E) : E := (i * v "nk") / v "nb"
+def colourOf (i : E) : E := call "int" [.index (v "colour") i]
+
 /-- Pass 1 over body i's list entries lo..hi: each contact's force, its stiffness and signed force to the scratch `kf`
     (one slot per list entry), and the linear block. On a floor contact body i is side B. -/
 def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
@@ -328,7 +331,12 @@ def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
     -- Past the first sweep, cv is the dual's own when neither end moved since: the other end is static or not
     -- yet updated in this sweep (the same operations on the same values, so exact).
     , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
-    , .ifThen (andE (gt (v "it") (u 0)) (if floor then .var "true" else gt (v "other") (v "i")))
+    -- Spike: mode 1 block-Jacobi (a foreign end is seen only as of the last exchange: the cache), mode 2
+    -- coloured Gauss-Seidel (an end not yet updated in this sweep is one of a later colour).
+    , .ifThen (if floor then gt (v "it") (u 0) else
+        orE (andE (eq (v "mode") (u 1)) (.bin "!=" (blockOf (v "other")) (blockOf (v "i"))))
+          (andE (gt (v "it") (u 0))
+            (sel (eq (v "mode") (u 2)) (gt (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i")))))
         [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
     ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
     ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
@@ -431,6 +439,34 @@ def endStep : List SlangStmt :=
   ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / pv 6))]
   ++ st3 body (o + u 27) (v "w")
 
+def max1 (e : E) : E := call "max" [e, u 1]
+
+/-- Spike: greedy colouring of the bodies over the pair contacts, in index order; returns the colour count in ncol. -/
+def colouring : List SlangStmt :=
+  [ let1 U "ncol" (u 1)
+  , .ifThen (eq (v "mode") (u 2))
+      [ forI "i" (u 0) (v "nb")
+          [ let1 U "mask" (u 0)
+          , forI "k" (call "int" [.index (v "offsets") (v "i")]) (call "int" [.index (v "offsets") (v "i" + u 1)])
+              [ let1 U "ci" (call "int" [.index (v "list") (v "k")])
+              , .ifThen (lt (v "ci") (v "nf0"))
+                  [ let1 U "ea" (call "int" [contact (v "ci" * u 46)])
+                  , let1 U "eb" (call "int" [contact (v "ci" * u 46 + u 1)])
+                  , let1 U "ot" (sel (eq (v "ea") (v "i")) (v "eb") (v "ea"))
+                  , .ifThen (lt (v "ot") (v "i"))
+                      [set (v "mask") (.bin "|" (v "mask") (.bin "<<" (u 1) (colourOf (v "ot"))))] [] ] [] ]
+          , let1 U "cc" (u 0)
+          , .whileLoop (eq (.bin "&" (.bin ">>" (v "mask") (v "cc")) (u 1)) (u 1)) [set (v "cc") (v "cc" + u 1)]
+          , set (.index (v "colour") (v "i")) (v "cc")
+          , set (v "ncol") (call "max" [v "ncol", v "cc" + u 1]) ]
+      , set (.index (v "sizes") (u 6)) (v "ncol") ] [] ]
+
+/-- Spike: block-Jacobi's first exchange, every pair contact's cv at the step's first guess. -/
+def prePass : List SlangStmt :=
+  [ .ifThen (eq (v "mode") (u 1))
+      [ forI "c" (u 0) (v "nf0") ([let1 U "co" (v "c" * u 46)] ++ evaluateHead false ++ evaluateCv false
+          ++ st3 cache (v "c" * u 3) (v "cv")) ] [] ]
+
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
@@ -438,6 +474,8 @@ def mainFn : SlangFunctionDecl :=
       (let1 U "nb" (call "int" [.index (v "sizes") (u 0)])
         :: let1 U "nc" (call "int" [.index (v "sizes") (u 1)])
         :: let1 U "ni" (call "int" [.index (v "sizes") (u 2)])
+        :: let1 U "mode" (call "int" [.index (v "sizes") (u 4)])
+        :: let1 U "nk" (max1 (call "int" [.index (v "sizes") (u 5)]))
         :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
       csr ++
       -- The first floor contact (the floor pass's records come last), from the floor body's own list.
@@ -447,11 +485,13 @@ def mainFn : SlangFunctionDecl :=
       , forI "i" (u 0) (v "nb" + u 1)
           (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
             :: st3 body (v "i" * u 32 + u 20) (v "d0"))
-      , let1 U "it" (u 0)
+      ] ++ colouring ++ prePass ++ [
+        let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
-          , forI "i" (u 0) (v "nb") primal
+          , forI "col" (u 0) (v "ncol") [forI "i" (u 0) (v "nb")
+              [.ifThen (orE (.bin "!=" (v "mode") (u 2)) (eq (colourOf (v "i")) (v "col"))) primal []]]
           , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
           , set (v "it") (v "it" + u 1) ]
       , forI "i" (u 0) (v "nb") endStep
@@ -463,7 +503,7 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
-                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F) ]
+                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang

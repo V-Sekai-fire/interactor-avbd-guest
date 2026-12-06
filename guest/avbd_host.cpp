@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 // SPDX-FileCopyrightText: 2026 K. S. Ernest (iFire) Lee
 // SPDX-License-Identifier: MIT
 // The Lean engine's hook into the Slang AVBD kernel: double state in, float deltas through the kernel, double out;
@@ -24,7 +26,11 @@ template <typename T> struct Grow {
 	T &operator[](size_t i) { return ptr[i]; }
 };
 Grow<float> body, params, cvc, kf;
-Grow<int32_t> offsets, list, sizes, cursor;
+Grow<int32_t> offsets, list, sizes, cursor, colour;
+// Spike: AVBD_MODE 1 block-Jacobi over AVBD_K blocks, 2 coloured Gauss-Seidel; the largest colour count is printed at exit.
+int spikeMode = -1, spikeK = 1, spikeColours = 0;
+int envInt(const char *s, int d) { if (!s) return d; int v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'); return v; }
+void spikeReport() { if (spikeMode == 2) fprintf(stderr, "colours_max %d\n", spikeColours); }
 }
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
@@ -51,17 +57,26 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	offsets.resize(count + 2);
 	cursor.resize(count + 2);
 	list.resize(contacts * 2 + 1);
-	sizes.resize(4);
+	if (spikeMode < 0) {
+		const char *m = getenv("AVBD_MODE"), *k = getenv("AVBD_K");
+		spikeMode = envInt(m, 0);
+		spikeK = envInt(k, 1);
+		atexit(spikeReport);
+	}
+	sizes.resize(8);
 	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts); sizes[2] = int32_t(iterations); sizes[3] = 0;
+	sizes[4] = spikeMode; sizes[5] = spikeK; sizes[6] = 0;
+	colour.resize(count + 2);
 	params.resize(8);
 	params[0] = float(p[1]); params[1] = float(p[2]); params[2] = float(p[3]); params[3] = float(p[4]);
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
 	GlobalParams_0 g{{body.data(), body.size()}, {contact, contacts * CONTACT}, {offsets.data(), offsets.size()},
 		{list.data(), list.size()}, {sizes.data(), sizes.size()}, {params.data(), params.size()}, {cursor.data(), cursor.size()},
-		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}};
+		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	main_0(&v, nullptr, &g);
+	if (sizes[6] > spikeColours) spikeColours = sizes[6];
 	// The kernel ran the step's start and end too: write back the pose, the velocities, and the step-start pose
 	// and last velocity the next step reads.
 	for (size_t i = 0; i < count; i++) {
