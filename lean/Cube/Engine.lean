@@ -286,6 +286,11 @@ def REQUEST : Nat := 13
 def contactParams (margin penaltyMin : Float) : FloatArray :=
   ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5]⟩
 
+/-- A manifold's sorted entry: key in the high bits, first contact and count below. Built in UInt64, since a Nat
+    shift by 32 goes through GMP. -/
+@[inline] def manifoldEntry (key first added : Nat) : Nat :=
+  ((key.toUInt64 <<< 32) + (first.toUInt64 <<< 4) + added.toUInt64).toNat
+
 /-- Binary search of last step's manifolds for key; returns (first contact, count) or (0, 0). -/
 partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat × Nat :=
   if lo >= hi then (0, 0)
@@ -293,7 +298,7 @@ partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat
     let mid := (lo + hi) / 2
     let e := manifolds[mid]!
     let k := e >>> 32
-    if k == key then ((e >>> 4) % (1 <<< 28), e % 16)
+    if k == key then ((e >>> 4) % 268435456, e % 16)
     else if k < key then findManifold manifolds key (mid + 1) hi
     else findManifold manifolds key lo mid
 
@@ -337,7 +342,7 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
     if cy < w.margin && added < 4 then
       s := pushRequest s floor i F_0_0 F_1_0 F_0_0 cx F_0_0 cz cx cy cz oldFirst oldCount
       added := added + 1
-  let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
+  let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
   return { s, manifolds, contacts := contacts0 + added }
 
 /-- Clip a polygon of (u, v, depth) points to u * sign <= HALF on component k (0 = u, 1 = v). -/
@@ -492,7 +497,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
       s := if refIsA then pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onReference onIncident
         else pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
       added := added + 1
-  let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
+  let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
   return { s, manifolds, contacts := contacts0 + added }
 
 /-! ## Solver -/
