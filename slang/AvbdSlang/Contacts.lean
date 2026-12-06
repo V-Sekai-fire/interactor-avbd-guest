@@ -37,7 +37,7 @@ def rotateFn (name : String) (inverse : Bool) : SlangFunctionDecl :=
     less the floor's (x, y, z) and its height. -/
 def floorPass : List SlangStmt :=
   let req (i : E) : E := .index (v "request") i
-  let half := param 8
+  let half := pv 8
   let axis (bit : E) : E := sel (eq bit (u 0)) half (-half)
   [ let1 U "nreq" (call "int" [.index (v "sizes") (u 0)])
   , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 1)])
@@ -45,17 +45,17 @@ def floorPass : List SlangStmt :=
       , let1 F4 "qc" (.index (v "rotation") (v "i"))
       , let1 U "first" (v "nreq")
       , let1 U "added" (u 0)
-      , .ifThen (lt (mem (v "fin") "w" - param 7) (param 0))
+      , .ifThen (lt (mem (v "fin") "w" - pv 7) (pv 0))
           [ .forCount "k" (u 0) (u 8)
               [ let1 F3 "corner" (call "float3" [axis (.bin "&" (v "k") (u 1)), axis (.bin "&" (.bin ">>" (v "k") (u 1)) (u 1)),
                   axis (.bin ">>" (v "k") (u 2))])
               , let1 F3 "off" (call "rotate" [v "qc", v "corner"])
-              , .ifThen (andE (lt (mem (v "fin") "w" + mem (v "off") "y") (param 0)) (lt (v "added") (u 4)))
+              , .ifThen (andE (lt (mem (v "fin") "w" + mem (v "off") "y") (pv 0)) (lt (v "added") (u 4)))
                   ([ let1 U "wq" (v "nreq" * u 16)
                    , set (req (v "wq")) (call "float" [call "int" [.index (v "sizes") (u 1)]])
                    , set (req (v "wq" + u 1)) (call "float" [v "i"]) ]
                    ++ st3 req (v "wq" + u 2) (call "float3" [f 0.0, f (-1.0), f 0.0])
-                   ++ st3 req (v "wq" + u 5) (call "float3" [mem (v "off") "x" + mem (v "fin") "x", param 9,
+                   ++ st3 req (v "wq" + u 5) (call "float3" [mem (v "off") "x" + mem (v "fin") "x", pv 9,
                         mem (v "off") "z" + mem (v "fin") "z"])
                    ++ st3 req (v "wq" + u 8) (v "off")
                    ++ st3 req (v "wq" + u 11) (-(call "float3" [mem (v "fin") "x", mem (v "fin") "y", mem (v "fin") "z"]))
@@ -72,10 +72,10 @@ def buildFn : SlangFunctionDecl :=
   let wr3 (k : Nat) (x : E) := st3 (fun i => .index (v "out") i) (v "w" + u k) x
   let old (k : Nat) : E := .index (v "old") (v "o" + u k)
   let oldv (k : Nat) : E := call "float3" [old k, old (k + 1), old (k + 2)]
-  let clampP (x : E) : E := call "max" [param 1, call "min" [param 2, x * param 4]]
+  let clampP (x : E) : E := call "max" [pv 1, call "min" [pv 2, x * pv 4]]
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
-    body := floorPass ++ [ .forCount "r" (u 0) (call "int" [.index (v "sizes") (u 0)]) (
+    body := (([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map (fun k => let1 F s!"p{k}" (param k))) ++ floorPass ++ [ .forCount "r" (u 0) (call "int" [.index (v "sizes") (u 0)]) (
       [ let1 U "ro" (v "r" * u 16)
       , let1 U "a" (call "int" [.index (v "request") ro])
       , let1 U "b" (call "int" [.index (v "request") (ro + u 1)])
@@ -92,7 +92,7 @@ def buildFn : SlangFunctionDecl :=
       , .forCount "k" (u 0) (call "int" [.index (v "oldRange") (v "r" * u 2 + u 1)]) (
           [ set (v "o") ((call "int" [.index (v "oldRange") (v "r" * u 2)] + v "k") * u 46)
           , let1 F3 "dd" (oldv 14 - v "bAnchor")
-          , .ifThen (lt (dot (v "dd") (v "dd")) (param 6))
+          , .ifThen (lt (dot (v "dd") (v "dd")) (pv 6))
               [ set (v "found") (v "o" + u 1)
               , .ifThen (gt (old 26) (f 0.5)) [set (v "bAnchor") (oldv 14)] [] ] [] ])
       , .ifThen (gt (v "found") (u 0))
@@ -115,10 +115,10 @@ def buildFn : SlangFunctionDecl :=
       , set (.index (v "out") (v "w")) (call "float" [v "a"])
       , set (.index (v "out") (v "w" + u 1)) (call "float" [v "b"]) ]
       ++ wr3 2 (v "n") ++ wr3 5 (v "t1") ++ wr3 8 (v "t2") ++ wr3 11 (v "rA") ++ wr3 14 (v "rB")
-      ++ wr3 17 (call "float3" [dot (v "n") (v "d") + param 0, dot (v "t1") (v "d"), dot (v "t2") (v "d")])
+      ++ wr3 17 (call "float3" [dot (v "n") (v "d") + pv 0, dot (v "t1") (v "d"), dot (v "t2") (v "d")])
       ++ wr3 20 (call "float3" [clampP (mem (v "pen") "x"), clampP (mem (v "pen") "y"), clampP (mem (v "pen") "z")])
-      ++ wr3 23 (v "lam" * (param 3 * param 4))
-      ++ [ set (.index (v "out") (v "w" + u 26)) (v "stick"), set (.index (v "out") (v "w" + u 27)) (param 5) ]
+      ++ wr3 23 (v "lam" * (pv 3 * pv 4))
+      ++ [ set (.index (v "out") (v "w" + u 26)) (v "stick"), set (.index (v "out") (v "w" + u 27)) (pv 5) ]
       ++ wr3 28 (cross (v "rAw") (v "n")) ++ wr3 31 (cross (v "rAw") (v "t1")) ++ wr3 34 (cross (v "rAw") (v "t2"))
       ++ wr3 37 (cross (v "rBw") (v "n")) ++ wr3 40 (cross (v "rBw") (v "t1")) ++ wr3 43 (cross (v "rBw") (v "t2"))) ] }
 
