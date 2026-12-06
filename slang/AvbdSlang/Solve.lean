@@ -225,9 +225,14 @@ def solve : List SlangStmt :=
 
 def scratch (i : E) : E := .index (v "kf") i
 
+/-- The floor basis's component (row r, axis k): 0 for a zero, else its sign (see `basis`). -/
+def floorBasis (r k : Nat) : Int :=
+  match r, k with
+  | 0, 1 => -1 | 1, 2 => -1 | 2, 0 => 1 | _, _ => 0
+
 /-- The stamping statements for entries `names` (see `stampPass`), from kk (stiffness), ff (signed force), the linear
     rows cn, ct1, ct2 and the side's angular rows g0..g2 in scope. -/
-def stampEntries (names : List String) (grad : Option String) : List SlangStmt :=
+def stampEntries (floor : Bool) (names : List String) (grad : Option String) : List SlangStmt :=
   let digit (c : Char) : Nat := c.toNat - '0'.toNat
   let rowsL := ["cn", "ct1", "ct2"]
   let jac (ang : Bool) (r : Nat) : E := if ang then v s!"g{r}" else v (rowsL.getD r "cn")
@@ -238,17 +243,31 @@ def stampEntries (names : List String) (grad : Option String) : List SlangStmt :
     let (au, aw) := if n.startsWith "l" then (false, false) else if n.startsWith "a" then (true, true) else (true, false)
     -- The row scaled by its stiffness first (kl, ka): one product per row and side, not one per entry.
     let scaled (ang : Bool) (r : Nat) : E := v s!"{if ang then "ka" else "kl"}{r}"
-    set (v n) ((List.range 3).foldl (fun acc r =>
-      call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc]) (v n))
+    -- On the floor a linear row is a signed unit axis: a product by its zero adds nothing (a signed zero to a
+    -- nonzero sum) and a product by its one is a plain sum, so only those terms remain.
+    let term (acc : E) (r : Nat) : E :=
+      if !floor || aw then call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc]
+      else if au then
+        (match floorBasis r q with
+         | 0 => acc | 1 => acc + comp (scaled true r) p | _ => acc - comp (scaled true r) p)
+      else if floorBasis r p == 0 || floorBasis r q == 0 then acc else acc + comp (v "kk") r
+    set (v n) ((List.range 3).foldl term (v n))
   let gradStmts : List SlangStmt := match grad with
-    | some g => [set (v g) ((List.range 3).foldl (fun acc r =>
+    | some g =>
+      if floor && g == "bl" then
+        -- Per component, the force of each row whose unit axis it is, with that axis's sign.
+        let compSum (k : Nat) : E := (List.range 3).foldl (fun acc r =>
+          match floorBasis r k with
+          | 0 => acc | 1 => acc + comp (v "ff") r | _ => acc - comp (v "ff") r) (comp (v g) k)
+        [set (v g) (call "float3" [compSum 0, compSum 1, compSum 2])]
+      else [set (v g) ((List.range 3).foldl (fun acc r =>
         call "fma" [jac (g == "ba") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]
     | none => []
   let needL := names.any (fun n => n.startsWith "l")
   let needA := names.any (fun n => n.startsWith "a" || n.startsWith "c")
   let scale (ang : Bool) : List SlangStmt := (List.range 3).map fun r =>
     let1 F3 s!"{if ang then "ka" else "kl"}{r}" (jac ang r * comp (v "kk") r)
-  (if needL then scale false else []) ++ (if needA then scale true else []) ++ names.map entry ++ gradStmts
+  (if needL && !floor then scale false else []) ++ (if needA then scale true else []) ++ names.map entry ++ gradStmts
 
 /-- One stamping pass over body i's contacts: entry "xPQ" takes k * u_P * w_Q for each row, with u, w the row's linear
     or angular Jacobian by the block letter x; `grad` also takes the row's Jacobian times its force. -/
@@ -267,7 +286,7 @@ def stampPass (floor : Bool) (lo hi : E) (names : List String) (grad : Option St
          , let1 F3 "g2" (ld3 contact (v "co" + v "jo" + u 6)) ] else [])
     ++ (if names.any (fun n => n.startsWith "l" || n.startsWith "c") || grad == some "bl" then
          basis floor (v "co") else [])
-  forI "k" lo hi (loads ++ stampEntries names grad)
+  forI "k" lo hi (loads ++ stampEntries floor names grad)
 
 def pass2Entries : List String :=
   ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
@@ -287,7 +306,7 @@ def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
         [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
     ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
     ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
-    ++ stampEntries ["l00", "l10", "l11", "l20", "l21", "l22"] (some "bl"))
+    ++ stampEntries floor ["l00", "l10", "l11", "l20", "l21", "l22"] (some "bl"))
 where Bool' : SlangType := .scalar .bool
 
 /-- The primal update of body i (Eqs. 4-6). -/
