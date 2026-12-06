@@ -200,6 +200,47 @@ def solve : List SlangStmt :=
   , s "xl0" (v "y1" / v "D1" - v "L21" * v "xl1" - v "L31" * v "xl2" - v "L41" * v "xa0" - v "L51" * v "xa1"
       - v "L61" * v "xa2") ]
 
+def scratch (i : E) : E := .index (v "kf") i
+
+/-- The stamping statements for entries `names` (see `stampPass`), from kk (stiffness), ff (signed force), the linear
+    rows cn, ct1, ct2 and the side's angular rows g0..g2 in scope. -/
+def stampEntries (names : List String) (grad : Option String) : List SlangStmt :=
+  let digit (c : Char) : Nat := c.toNat - '0'.toNat
+  let rowsL := ["cn", "ct1", "ct2"]
+  let jac (ang : Bool) (r : Nat) : E := if ang then v s!"g{r}" else v (rowsL.getD r "cn")
+  let entry (n : String) : SlangStmt :=
+    let p := digit (n.get ⟨1⟩)
+    let q := digit (n.get ⟨2⟩)
+    -- The block letter picks the rows: l linear by linear, a angular by angular, c angular by linear.
+    let (au, aw) := if n.startsWith "l" then (false, false) else if n.startsWith "a" then (true, true) else (true, false)
+    set (v n) ((List.range 3).foldl (fun acc r =>
+      call "fma" [comp (v "kk") r, comp (jac au r) p * comp (jac aw r) q, acc]) (v n))
+  let gradStmts : List SlangStmt := match grad with
+    | some g => [set (v g) ((List.range 3).foldl (fun acc r =>
+        call "fma" [jac (g == "ba") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]
+    | none => []
+  names.map entry ++ gradStmts
+
+/-- One stamping pass over body i's contacts: entry "xPQ" takes k * u_P * w_Q for each row, with u, w the row's linear
+    or angular Jacobian by the block letter x; `grad` also takes the row's Jacobian times its force. -/
+def stampPass (names : List String) (grad : Option String) : SlangStmt :=
+  let digit (c : Char) : Nat := c.toNat - '0'.toNat
+  let rowsL := ["cn", "ct1", "ct2"]
+  let jac (ang : Bool) (r : Nat) : E := if ang then v s!"g{r}" else v (rowsL.getD r "cn")
+  let needAng := names.any (fun n => n.startsWith "a" || n.startsWith "c")
+  let loads : List SlangStmt :=
+    [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46)
+    , let1 F3 "kk" (ld3 scratch (v "k" * u 6))
+    , let1 F3 "ff" (ld3 scratch (v "k" * u 6 + u 3)) ]
+    ++ (if needAng then
+         [ let1 U "jo" (sel (eq (call "int" [contact (v "co")]) (v "i")) (u 28) (u 37))
+         , let1 F3 "g0" (ld3 contact (v "co" + v "jo")), let1 F3 "g1" (ld3 contact (v "co" + v "jo" + u 3))
+         , let1 F3 "g2" (ld3 contact (v "co" + v "jo" + u 6)) ] else [])
+    ++ (if names.any (fun n => n.startsWith "l" || n.startsWith "c") || grad == some "bl" then
+         [ let1 F3 "cn" (ld3 contact (v "co" + u 2)), let1 F3 "ct1" (ld3 contact (v "co" + u 5))
+         , let1 F3 "ct2" (ld3 contact (v "co" + u 8)) ] else [])
+  .forCount "k" (v "k0") (v "k1") (loads ++ stampEntries names grad)
+
 /-- The primal update of body i (Eqs. 4-6). -/
 def primal : List SlangStmt :=
   let o := v "o"
@@ -211,8 +252,11 @@ def primal : List SlangStmt :=
   , let1 F "ma" (body (o + u 19)) ]
   ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "ml" else "ma") else f 0.0))
   ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
+     , let1 U "k0" (call "int" [.index (v "offsets") (v "i")])
+     , let1 U "k1" (call "int" [.index (v "offsets") (v "i" + u 1)])
      , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
-     , .forCount "k" (call "int" [.index (v "offsets") (v "i")]) (call "int" [.index (v "offsets") (v "i" + u 1)]) (
+     -- Pass 1: each contact's force; its stiffness and signed force go to the scratch `kf` (one slot per list entry).
+     , .forCount "k" (v "k0") (v "k1") (
          [ let1 U "ci" (call "int" [.index (v "list") (v "k")])
          , let1 U "co" (v "ci" * u 46) ] ++ evaluateHead ++
          [ let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
@@ -223,9 +267,15 @@ def primal : List SlangStmt :=
          , .ifThen (andE (gt (v "it") (u 0))
                (orE (eq (v "other") (call "int" [.index (v "sizes") (u 0)])) (gt (v "other") (v "i"))))
              [set (v "cv") (ld3 cache (v "ci" * u 3))] evaluateCv ] ++ evaluateForce
-         ++ ([("cn", "ja0", "jb0"), ("ct1", "ja1", "jb1"), ("ct2", "ja2", "jb2")].zip (List.range 3)).foldr
-              (fun ((j, ja, jb), r) acc =>
-                stamp (v j * v "sg") (sel (v "isA") (v ja) (v jb) * v "sg") (comp (v "pen") r) (comp (v "fr") r) ++ acc) [])
+         ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
+         ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
+         ++ stampEntries ["l00", "l10", "l11", "l20", "l21", "l22"] (some "bl"))
+     -- Pass 1 also stamps the linear block; pass 2 the angular and coupling blocks, so neither holds all 27 sums
+     -- (they spilled). Every sum takes the same fused operations in the same contact and row order as one pass;
+     -- the side's sign rides on the force (exact: it cancels in the Hessian, and a sign flip commutes with the
+     -- fused product). Four passes, one per block, reload too much; both gradients in pass 1 spill again.
+     , stampPass ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11",
+         "c12", "c20", "c21", "c22"] (some "ba")
      ] ++ solve ++
      [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
      , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
@@ -318,7 +368,7 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
-                 bnd 7 "cvc" (.rwBuf F) ]
+                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang

@@ -23,7 +23,7 @@ template <typename T> struct Grow {
 	size_t size() const { return n; }
 	T &operator[](size_t i) { return ptr[i]; }
 };
-Grow<float> body, params, cvc;
+Grow<float> body, params, cvc, kf;
 Grow<int32_t> offsets, list, sizes, cursor;
 }
 
@@ -47,6 +47,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		k[19] = float(b[31] * inverseH2);
 	}
 	cvc.resize(contacts * 3 + 1);
+	kf.resize(contacts * 12 + 1);
 	offsets.resize(count + 2);
 	cursor.resize(count + 2);
 	list.resize(contacts * 2 + 1);
@@ -57,7 +58,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
 	GlobalParams_0 g{{body.data(), body.size()}, {contact, contacts * CONTACT}, {offsets.data(), offsets.size()},
 		{list.data(), list.size()}, {sizes.data(), sizes.size()}, {params.data(), params.size()}, {cursor.data(), cursor.size()},
-		{cvc.data(), cvc.size()}};
+		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	main_0(&v, nullptr, &g);
