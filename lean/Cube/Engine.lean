@@ -349,7 +349,8 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let qy := s0.get! (ob + 5)
   let qz := s0.get! (ob + 6)
   let floor := w.count
-  let key := floor * (w.count + 1) + i
+  -- Floor manifolds key below every pair, so the floor pass (in body order) appends them already sorted.
+  let key := i
   let found := findManifold w.manifolds key 0 w.manifolds.size
   let oldFirst := (found >>> 4) % 268435456
   let oldCount := found % 16
@@ -428,7 +429,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
           edgeJ := j
           edgeN := n
   if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
-  let key := a * (w.count + 1) + b
+  let key := (a + 1) * (w.count + 1) + b
   let found := findManifold w.manifolds key 0 w.manifolds.size
   let oldFirst := (found >>> 4) % 268435456
   let oldCount := found % 16
@@ -732,6 +733,16 @@ def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
   wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
 
+/-- Insertion sort of the manifold entries: the floor ones arrive sorted, so only pair entries move. -/
+partial def insertEntry (a : Array Nat) (e : Nat) (j : Nat) : Array Nat :=
+  if j > 0 && a[j - 1]! > e then insertEntry (a.set! j a[j - 1]!) e (j - 1) else a.set! j e
+
+def sortManifolds (m : Array Nat) : Array Nat := Id.run do
+  let mut m := m
+  for i in [1:m.size] do
+    m := insertEntry m m[i]! i
+  return m
+
 /-- Insertion step: shifts the entries above slot j whose x exceeds the key's right, then places the key. A recursive
     function rather than a `while`, which would box its captured locals every pass. -/
 partial def insertAt (s : FloatArray) (key : Nat) (x : Float) (order : Array Nat) (j : Nat) : Array Nat :=
@@ -801,7 +812,7 @@ def step (w : World) : World := Id.run do
   let parent := g.parent
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
-  let manifolds := g.manifolds.qsort (· < ·)
+  let manifolds := sortManifolds g.manifolds
   let records := buildContacts g.s w.records count.toUSize w.contacts.toUSize contacts.toUSize
     (contactParams w.margin w.penaltyMin)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
