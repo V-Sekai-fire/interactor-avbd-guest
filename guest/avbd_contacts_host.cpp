@@ -383,3 +383,83 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	lean_ctor_set(result, 1, island);
 	return result;
 }
+
+// netphysd sends a held cube's hand as hold samples (a grab, then pushes) and expects the guest to dead-reckon
+// the hand between them, as mjc_world_guest.c does, with the same shared header. The tracks are guest memory,
+// so netphysd's world checkpoint carries them.
+#include "fdbserver/netphys/netphys_hand_track.h"
+#include "fdbserver/netphys/netphys_rotation_codes.h"
+
+static NetphysHandTrack g_hand_tracks[256];
+static uint8_t g_hand_tracked[256];
+
+static uint32_t read_u32_le(const uint8_t *p_bytes) {
+	return uint32_t(p_bytes[0]) | uint32_t(p_bytes[1]) << 8 | uint32_t(p_bytes[2]) << 16 | uint32_t(p_bytes[3]) << 24;
+}
+
+// Applies the tick's ops to the hand tracks and returns 8 doubles per cube: 1 when tracked, then the hand's
+// position (metres) and rotation {w, x, y, z}. Called once per tick, before the ops are applied.
+extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count) {
+	size_t count = p_count < 256 ? p_count : 256;
+	for (size_t i = 0; i < count; i++)
+		if (g_hand_tracked[i])
+			netphys_hand_track_tick(&g_hand_tracks[i]);
+	const uint8_t *input = lean_sarray_cptr(p_input);
+	size_t size = lean_sarray_size(p_input);
+	if (size >= 8 && read_u32_le(input) == 0x3149504Eu) {
+		size_t ops = read_u32_le(input + 4);
+		if (ops > (size - 8) / 64)
+			ops = (size - 8) / 64;
+		for (size_t k = 0; k < ops; k++) {
+			const uint8_t *op = input + 8 + 64 * k;
+			uint32_t code = read_u32_le(op), gid = read_u32_le(op + 4);
+			if (code == 2) {
+				memset(g_hand_tracked, 0, sizeof g_hand_tracked);
+				break;
+			}
+			if (gid < 1 || gid > count)
+				continue;
+			size_t i = gid - 1;
+			NetphysMotionSample sample;
+			switch (code) {
+			case 0:
+			case 1:
+				g_hand_tracked[i] = 0;
+				break;
+			case NETPHYS_WORLD_OP_HOLD_SAMPLE:
+				switch (netphys_hold_sample_read(op + 8, &sample)) {
+				case NETPHYS_HOLD_SAMPLE_GRAB:
+					netphys_hand_track_grab(&g_hand_tracks[i], &sample);
+					g_hand_tracked[i] = 1;
+					break;
+				case NETPHYS_HOLD_SAMPLE_PUSH:
+					if (!g_hand_tracked[i]) {
+						netphys_hand_track_grab(&g_hand_tracks[i], &sample);
+						g_hand_tracked[i] = 1;
+					}
+					netphys_hand_track_correct(&g_hand_tracks[i], &sample);
+					break;
+				default:
+					break;
+				}
+				break;
+			default:
+				break;
+			}
+		}
+	}
+	lean_object *result = lean_alloc_sarray(sizeof(double), p_count * 8, p_count * 8);
+	double *targets = lean_float_array_cptr(result);
+	memset(targets, 0, p_count * 8 * sizeof(double));
+	for (size_t i = 0; i < count; i++) {
+		if (!g_hand_tracked[i])
+			continue;
+		NetphysMotionSample hand;
+		netphys_hand_track_predict(&g_hand_tracks[i], &hand);
+		targets[i * 8] = 1.0;
+		for (int axis = 0; axis < 3; axis++)
+			targets[i * 8 + 1 + axis] = double(hand.positionMicrometres[axis]) / 1e6;
+		netphys_rotation_codes_to_quaternion(hand.rotationCodes, targets + i * 8 + 4);
+	}
+	return result;
+}
