@@ -44,7 +44,7 @@ def buildFn : SlangFunctionDecl :=
       , let1 F3 "n" (ld3 (fun i => .index (v "request") i) (ro + u 2))
       , let1 F4 "qa" (.index (v "rotation") (v "a"))
       , let1 F4 "qb" (.index (v "rotation") (v "b"))
-      , let1 F3 "rA" (call "rotateInverse" [v "qa", ld3 (fun i => .index (v "request") i) (ro + u 5)])
+      , let1 F3 "rA" (f 0.0)
       , let1 F3 "rB" (call "rotateInverse" [v "qb", ld3 (fun i => .index (v "request") i) (ro + u 8)])
       , let1 F3 "pen" (f 0.0), let1 F3 "lam" (f 0.0), let1 F "stick" (f 0.0)
       , let1 F3 "bAnchor" (v "rB")
@@ -61,6 +61,9 @@ def buildFn : SlangFunctionDecl :=
           [ set (v "o") (v "found" - u 1)
           , set (v "stick") (old 26), set (v "pen") (oldv 20), set (v "lam") (oldv 23)
           , .ifThen (gt (v "stick") (f 0.5)) [set (v "rA") (oldv 11), set (v "rB") (oldv 14)] [] ] []
+      -- A's anchor in its frame only when no stuck anchor replaces it (the match compares B's alone).
+      , .ifThen (gt (v "stick") (f 0.5)) []
+          [set (v "rA") (call "rotateInverse" [v "qa", ld3 (fun i => .index (v "request") i) (ro + u 5)])]
       -- Giles' orthonormal basis.
       , let1 F3 "t1" (sel (gt (call "abs" [mem (v "n") "x"]) (call "abs" [mem (v "n") "z"]))
           (call "float3" [-(mem (v "n") "y"), mem (v "n") "x", f 0.0])
