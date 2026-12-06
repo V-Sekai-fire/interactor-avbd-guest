@@ -806,12 +806,9 @@ def step (w : World) : World := Id.run do
   let h := (hash ^^^ bits) * 0x100000001b3
   h ^^^ (h >>> 29)
 
-def digest (w : World) : UInt64 := Id.run do
-  let mut hash : UInt64 := 0x9e3779b97f4a7c15
-  for i in [0:w.count] do
-    for k in [0:13] do
-      hash := mix hash (w.s.get! (i * BS + k)).toBits
-  return hash
+@[extern "cube_digest"] opaque digestState (s : @& FloatArray) (count stride : USize) : UInt64
+
+def digest (w : World) : UInt64 := digestState w.s w.count.toUSize BS.toUSize
 
 def HOLD_MAX_SPEED : Float := 6.0
 def HOLD_MAX_ANGULAR_SPEED : Float := 12.0
@@ -895,6 +892,9 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
 @[inline] def pushU64 (b : ByteArray) (v : UInt64) : ByteArray :=
   pushU32 (pushU32 b (v &&& 0xFFFFFFFF).toNat) (v >>> 32).toNat
 
+@[extern "cube_emit_bodies"] opaque emitBodies (b : ByteArray) (s : @& FloatArray) (count stride : USize)
+  (flags : @& Array UInt32) : ByteArray
+
 def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
   let mut b := ByteArray.emptyWithCapacity (32 + 64 * w.count)
   b := pushU32 b 0x314F504E
@@ -903,18 +903,9 @@ def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
   b := pushU32 b w.count
   b := pushU64 b (digest w)
   b := pushU64 b w.contactsLastStep.toUInt64
-  for i in [0:w.count] do
-    let o := i * BS
-    for k in [0:3] do
-      b := pushU64 b (w.s.get! (o + k)).toBits
-    let q := rdQ w.s (o + 3)
-    let inv := F_1_0 / (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt
-    b := pushU64 b (q.w * inv).toBits
-    b := pushU64 b (q.x * inv).toBits
-    b := pushU64 b (q.y * inv).toBits
-    b := pushU64 b (q.z * inv).toBits
-    b := pushU32 b (i + 1)
-    b := pushU32 b ((if w.forced[i]! then 2 else 0) ||| (w.island[i]! <<< 8))
+  let flags := (Array.range w.count).map fun i =>
+    ((if w.forced[i]! then 2 else 0) ||| (w.island[i]! <<< 8)).toUInt32
+  b := emitBodies b w.s w.count.toUSize BS.toUSize flags
   return b
 
 end Cube

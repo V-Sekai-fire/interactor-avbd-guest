@@ -85,3 +85,42 @@ extern "C" lean_obj_res cube_float_prefix(b_lean_obj_arg s, size_t n) {
 	memcpy(lean_float_array_cptr(r), lean_float_array_cptr(s), n * sizeof(double));
 	return r;
 }
+
+// The state digest (FNV-style mix over each body's 13 state doubles) and the packet's body records, written in
+// one pass rather than a byte at a time.
+static inline uint64_t cube_mix(uint64_t hash, uint64_t bits) {
+	uint64_t h = (hash ^ bits) * 0x100000001b3ull;
+	return h ^ (h >> 29);
+}
+
+extern "C" uint64_t cube_digest(b_lean_obj_arg state, size_t count, size_t stride) {
+	const double *d = lean_float_array_cptr(state);
+	uint64_t hash = 0x9e3779b97f4a7c15ull;
+	for (size_t i = 0; i < count; i++)
+		for (size_t k = 0; k < 13; k++) {
+			uint64_t bits;
+			memcpy(&bits, d + i * stride + k, 8);
+			hash = cube_mix(hash, bits);
+		}
+	return hash;
+}
+
+extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg state, size_t count, size_t stride,
+		b_lean_obj_arg flags) {
+	size_t n = lean_sarray_size(bytes), m = n + 64 * count;
+	lean_object *r = lean_alloc_sarray(1, m, m);
+	uint8_t *t = lean_sarray_cptr(r);
+	memcpy(t, lean_sarray_cptr(bytes), n);
+	lean_dec(bytes);
+	const double *d = lean_float_array_cptr(state);
+	for (size_t i = 0; i < count; i++) {
+		const double *b = d + i * stride;
+		double w = b[3], x = b[4], y = b[5], z = b[6];
+		double inv = 1.0 / sqrt(w * w + x * x + y * y + z * z);
+		double rec[7] = {b[0], b[1], b[2], w * inv, x * inv, y * inv, z * inv};
+		uint32_t tail[2] = {uint32_t(i + 1), lean_unbox_uint32(lean_array_get_core(flags, i))};
+		memcpy(t + n + 64 * i, rec, 56);
+		memcpy(t + n + 64 * i + 56, tail, 8);
+	}
+	return r;
+}
