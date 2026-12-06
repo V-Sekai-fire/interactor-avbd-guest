@@ -298,15 +298,25 @@ def cpkPosition (i count : Nat) : V3 :=
   ⟨px * 2.0 + ((k % 2).toFloat - F_0_5) * F_0_222, F_0_12 + (k / 4).toFloat * F_0_22,
    pz * 2.0 + (((k / 2) % 2).toFloat - F_0_5) * F_0_222⟩
 
+/-- Cube i of the person seated on the chair (CHAIR_PERSON). -/
+def chairPosition (i : Nat) : V3 :=
+  let (x, level, z) := CHAIR_PERSON[i]!
+  -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
+  -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
+  ⟨Float.ofInt x * F_0_5 * F_0_222, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_222⟩
+
 /-- Layouts 5 (a tower), 6 (a cube block), 7 (CHAIR_PERSON) and 8 (cpkPosition) for the frontier harness: 2 cm
     vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
-  if layout == 8 then cpkPosition i count
-  else if layout == 7 then
-    let (x, level, z) := CHAIR_PERSON[i]!
-    -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
-    -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
-    ⟨Float.ofInt x * F_0_5 * F_0_222, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_222⟩
+  -- Layout 10: count / 55 chair-and-person pairs on a square grid, 2 m apart, so each pair is its own island.
+  if layout == 10 then
+    let pairs := count / CHAIR_PERSON.size
+    let side := (List.range 129).foldl (fun a k => if (k - 1) * (k - 1) < pairs then k else a) 1
+    let p := i / CHAIR_PERSON.size
+    let local_ := chairPosition (i % CHAIR_PERSON.size)
+    ⟨local_.x + (p % side).toFloat * F_2_0, local_.y, local_.z + (p / side).toFloat * F_2_0⟩
+  else if layout == 8 then cpkPosition i count
+  else if layout == 7 then chairPosition i
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else blockPosition i count
 
@@ -318,10 +328,12 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
   let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
     (originUm.2.2.fmod 1000000).toFloat * F_MICROMETRE⟩
-  let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
+  let count := if layout == 7 then CHAIR_PERSON.size
+    else if layout == 10 then CHAIR_PERSON.size * max 1 (min 297 (count / CHAIR_PERSON.size))
+    else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
+    let base := if (layout >= 5 && layout <= 8) || layout == 10 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
