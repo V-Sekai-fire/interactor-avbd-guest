@@ -378,10 +378,15 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
   let ⟨s0, manifolds0, contacts0, parent0⟩ := g
   let oa := a * BS
   let ob := b * BS
+  -- The bounding-sphere rejection in scalars, so a pair that cannot touch allocates nothing.
+  let dx := s0.get! ob - s0.get! oa
+  let dy := s0.get! (ob + 1) - s0.get! (oa + 1)
+  let dz := s0.get! (ob + 2) - s0.get! (oa + 2)
+  if dx * dx + dy * dy + dz * dz > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then
+    return ⟨s0, manifolds0, contacts0, parent0⟩
   let ca := rd3 s0 oa
   let cb := rd3 s0 ob
   let d := cb - ca
-  if d.dot d > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then return ⟨s0, manifolds0, contacts0, parent0⟩
   let qa := rdQ s0 (oa + 3)
   let qb := rdQ s0 (ob + 3)
   let ax := #[axis qa 0, axis qa 1, axis qa 2]
