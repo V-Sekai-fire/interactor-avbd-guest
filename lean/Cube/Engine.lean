@@ -267,8 +267,9 @@ def CHAIR_PERSON : Array (Int × Nat × Int) := Id.run do
 def harnessPosition (i count layout : Nat) : V3 :=
   if layout == 7 then
     let (x, level, z) := CHAIR_PERSON[i]!
-    -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing.
-    ⟨Float.ofInt x * F_0_5 * F_0_21, F_0_12 + level.toFloat * F_0_22, Float.ofInt z * F_0_5 * F_0_21⟩
+    -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
+    -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
+    ⟨Float.ofInt x * F_0_5 * F_0_21, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_21⟩
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else
     let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
