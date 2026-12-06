@@ -92,11 +92,13 @@ def DT : Float := 0.015625
 
 -- AVBD (Giles et al. 2025, after savant117/avbd-demo3d): its defaults, with the collision margin scaled from
 -- the demo's 1 m boxes to these 0.2 m cubes.
-def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06 at BETA 1e5: 3 holds every level 8/8, 2 loses four
+def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06: 3 holds every level 8/8, 2 loses four
 def ALPHA : Float := 0.99 -- stabilisation: share of the step-start error kept
-def BETA : Float := 100000.0 -- penalty ramp; frontier harness 2026-12-06: 1e4 lost the 8-tower (0/8), 1e5 holds all levels
+-- Penalty ramp and floor; frontier harness 2026-12-06: (1e5, 1) passed the person-on-a-chair 5/8, (3e5, 1e3) passes
+-- every level 8/8 and 16/16 held-out chair seeds; 1e4 lost the 8-tower, 1e6 the chair.
+def BETA : Float := 300000.0
 def GAMMA : Float := 0.999 -- warm-start decay
-def PENALTY_MIN : Float := 1.0
+def PENALTY_MIN : Float := 1000.0
 def PENALTY_MAX : Float := 10000000000.0
 def MARGIN : Float := 0.002
 def STICK_THRESHOLD : Float := 0.00001

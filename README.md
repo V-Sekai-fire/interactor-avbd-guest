@@ -19,11 +19,12 @@ FlowRV instructions per tick, all cubes awake, the same scenes and probe for bot
 
 | Cubes (layout) | AVBD | JoltPhysics ([interactor-jolt-guest](https://github.com/V-Sekai-fire/interactor-jolt-guest)) | AVBD ÷ Jolt |
 |---|---|---|---|
-| 16 (0, on the floor) | 139,209 | 215,203 | 0.65 |
-| 8 (5, a tower) | 144,885 | 194,284 | 0.75 |
-| 27 (6, a block) | 1,788,845 | 2,138,359 | 0.84 |
-| 64 (6) | 5,112,356 | 6,312,781 | 0.81 |
-| 125 (6) | 11,332,709 | 14,541,536 | 0.78 |
-| 216 (6) | 21,654,661 | 27,534,956 | 0.79 |
+| 16 (0, on the floor) | 138,595 | 215,203 | 0.64 |
+| 8 (5, a tower) | 136,700 | 194,284 | 0.70 |
+| 27 (6, a block) | 1,380,809 | 2,138,359 | 0.65 |
+| 55 (7, a person on a chair) | 1,071,566 | 3,572,498 | 0.30 |
+| 64 (6) | 4,099,231 | 6,312,781 | 0.65 |
+| 125 (6) | 8,762,028 | 14,541,536 | 0.60 |
+| 216 (6) | 16,065,089 | 27,534,956 | 0.58 |
 
 The build scripts still point at the author's desk paths.
