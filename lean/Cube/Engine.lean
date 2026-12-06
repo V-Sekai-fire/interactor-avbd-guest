@@ -733,7 +733,8 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (count contacts iterations : USize)
   (params : @& FloatArray) : FloatArray
 
-def kernelParams (beta : Float) : FloatArray := ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND]⟩
+def kernelParams (beta gravity : Float) : FloatArray :=
+  ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
 
 def step (w : World) : World := Id.run do
   let count := w.count
@@ -766,10 +767,11 @@ def step (w : World) : World := Id.run do
   let manifolds := g.manifolds.qsort (· < ·)
   let built := buildContacts g.s w.s count.toUSize w.contacts.toUSize contacts.toUSize
     (contactParams w.margin w.penaltyMin)
-  let mut s := forRange (beginStep w.gravity) 0 count built
+  -- The kernel runs the step's start and end itself.
+  let mut s := if w.kernel then built else forRange (beginStep w.gravity) 0 count built
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
-    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize (kernelParams w.beta)
+    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize (kernelParams w.beta w.gravity)
   else
     -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
     let mut counts := Array.replicate (count + 2) 0
@@ -795,7 +797,7 @@ def step (w : World) : World := Id.run do
       s := forRange (primal bodyEnd offsets list) 0 count s
       s := forRange (dual w.beta bodyEnd) 0 contacts s
       if !movedAQuantum before s count then break
-  s := forRange endStep 0 count s
+    s := forRange endStep 0 count s
   return { w with s, contacts, order, manifolds, island, contactsLastStep := contacts }
 
 /-! ## Ops and output -/

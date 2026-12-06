@@ -13,9 +13,11 @@ Slang has no double here, so the kernel works on deltas from the step start: `bo
 position change, rotation, step-start rotation, inertial target change and rotation, its mass and
 moment over dt², and its rotation change since the step start (kept so each contact need not recompute it). The host keeps the absolute double positions and adds the deltas back.
 
-Buffers: `body` 24 floats per body (the static floor last), `contact` the host's 46-float contact records,
+Buffers: `body` 32 floats per body (the static floor last; 24-29 its velocities, 30 last step's vertical
+velocity), `contact` the host's 46-float contact records,
 `offsets`, `list` and `cursor` scratch for the body-to-contact CSR the kernel builds, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
-penalty max, stick threshold, squared wire quantum, cube bound).
+penalty max, stick threshold, squared wire quantum, cube bound, dt, gravity). The kernel also runs the step's
+start (inertial targets, warm start) and end (velocities).
 -/
 
 namespace AvbdSlang
@@ -95,8 +97,8 @@ def evaluate : List SlangStmt :=
   let co := v "co"
   let row (j : E) (ja jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
-  [ let1 U "oa" (call "int" [contact co] * u 24)
-  , let1 U "ob" (call "int" [contact (co + u 1)] * u 24)
+  [ let1 U "oa" (call "int" [contact co] * u 32)
+  , let1 U "ob" (call "int" [contact (co + u 1)] * u 32)
   , let1 F3 "dla" (ld3 body (v "oa"))
   , let1 F3 "dlb" (ld3 body (v "ob"))
   , let1 F3 "daa" (ld3 body (v "oa" + u 20))
@@ -183,7 +185,7 @@ def solve : List SlangStmt :=
 def primal : List SlangStmt :=
   let o := v "o"
   let diag (n : String) : Bool := n == "l00" || n == "l11" || n == "l22" || n == "a00" || n == "a11" || n == "a22"
-  [ let1 U "o" (v "i" * u 24)
+  [ let1 U "o" (v "i" * u 32)
   , let1 F3 "dl" (ld3 body o)
   , let1 F4 "q" (ld4 body (o + u 3))
   , let1 F "ml" (body (o + u 18))
@@ -239,13 +241,40 @@ def csr : List SlangStmt :=
       [ set (.index (v "list") (cur (v "ca"))) (v "c"), set (cur (v "ca")) (cur (v "ca") + u 1)
       , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
 
+/-- The step start of body i (Eq. 2 and the adaptive warm start): the inertial target, the step-start pose, and the
+    first guess, all as changes from the step start. -/
+def beginStep : List SlangStmt :=
+  let o := v "o"
+  let dt := param 6
+  [ let1 U "o" (v "i" * u 32)
+  , let1 F4 "q" (ld4 body (o + u 3))
+  , let1 F3 "vl" (ld3 body (o + u 24))
+  , let1 F3 "va" (ld3 body (o + u 27))
+  , let1 F "accel" ((mem (v "vl") "y" - body (o + u 30)) / dt)
+  , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [param 7]]])
+  , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
+  , let1 F3 "gv" (call "float3" [f 0.0, param 7, f 0.0]) ]
+  ++ st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
+  ++ st4 body (o + u 14) (call "quatAdd" [v "q", v "va" * dt])
+  ++ st4 body (o + u 7) (v "q")
+  ++ st3 body o (v "vl" * dt + v "gv" * (v "weight" * dt * dt))
+  ++ st4 body (o + u 3) (call "quatAdd" [v "q", v "va" * dt])
+
+/-- Velocities of body i from its pose change (BDF1). -/
+def endStep : List SlangStmt :=
+  let o := v "o"
+  [ let1 U "o" (v "i" * u 32) ]
+  ++ st3 body (o + u 24) (ld3 body o * (f 1.0 / param 6))
+  ++ st3 body (o + u 27) (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / param 6))
+
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
       csr ++
-      [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
-          (st3 body (v "i" * u 24 + u 20) (call "quatDiff" [ld4 body (v "i" * u 24 + u 3), ld4 body (v "i" * u 24 + u 7)]))
+      [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) beginStep
+      , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
+          (st3 body (v "i" * u 32 + u 20) (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)]))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (call "int" [.index (v "sizes") (u 2)])) (eq (v "moved") (u 1)))
@@ -253,6 +282,7 @@ def mainFn : SlangFunctionDecl :=
           , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) primal
           , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) dual
           , set (v "it") (v "it" + u 1) ]
+      , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) endStep
       , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
