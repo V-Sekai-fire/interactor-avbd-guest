@@ -263,6 +263,21 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let t := t * (F_1_0 / (t.dot t).sqrt)
   (t, n.cross t)
 
+/-- The last of last step's contacts whose B anchor lies within 5 mm of (bx, by, bz), as its offset + 1 (0 for
+    none); a stuck match moves the anchor it is compared with. Scalar arguments only, so the scan allocates nothing. -/
+partial def matchOld (old : FloatArray) (first count k : Nat) (bx by_ bz : Float) (found : Nat) : Nat :=
+  if k >= count then found
+  else
+    let o := first + k * CS
+    let dx := old.get! (o + 14) - bx
+    let dy := old.get! (o + 15) - by_
+    let dz := old.get! (o + 16) - bz
+    if dx * dx + dy * dy + dz * dz < F_2_5em5 then
+      if old.get! (o + 26) > F_0_5 then
+        matchOld old first count (k + 1) (old.get! (o + 14)) (old.get! (o + 15)) (old.get! (o + 16)) (o + 1)
+      else matchOld old first count (k + 1) bx by_ bz (o + 1)
+    else matchOld old first count (k + 1) bx by_ bz found
+
 /-- Appends one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b.
     A point of last step's manifold (old contacts at [oldFirst, oldFirst + oldCount)) whose b-space anchor is
     within 5 mm carries over its penalty, lambda and stick, and while it sticks, its anchors (static friction). -/
@@ -274,21 +289,16 @@ def pushContact (margin penaltyMin : Float) (old : FloatArray) (oldBase oldFirst
   let pb := rd3 s ob
   let qa := rdQ s (oa + 3)
   let qb := rdQ s (ob + 3)
-  let mut rA := rotateInverse qa (xA - pa)
-  let mut rB := rotateInverse qb (xB - pb)
-  let mut penalty : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
-  let mut lambda : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
-  let mut stick := F_0_0
-  for k in [0:oldCount] do
-    let o := oldBase + (oldFirst + k) * CS
-    let d := rd3 old (o + 14) - rB
-    if d.dot d < F_2_5em5 then
-      penalty := rd3 old (o + 20)
-      lambda := rd3 old (o + 23)
-      stick := old.get! (o + 26)
-      if stick > F_0_5 then
-        rA := rd3 old (o + 11)
-        rB := rd3 old (o + 14)
+  let rA0 := rotateInverse qa (xA - pa)
+  let rB0 := rotateInverse qb (xB - pb)
+  let found := matchOld old (oldBase + oldFirst * CS) oldCount 0 rB0.x rB0.y rB0.z 0
+  let (rA, rB, penalty, lambda, stick) :=
+    if found == 0 then (rA0, rB0, V3.zero, V3.zero, F_0_0)
+    else
+      let o := found - 1
+      let stick := old.get! (o + 26)
+      if stick > F_0_5 then (rd3 old (o + 11), rd3 old (o + 14), rd3 old (o + 20), rd3 old (o + 23), stick)
+      else (rA0, rB0, rd3 old (o + 20), rd3 old (o + 23), stick)
   let n := -nab
   let (t1, t2) := tangents n
   -- Error at the step start, then the warm start of the duals and penalties (Eq. 19).
