@@ -250,7 +250,11 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 		const double *b = d + i * BODY;
 		for (int axis = 0; axis < 3; axis++) {
 			// 128-bit, since a cell at the Int64 limit plus its local part can step past it.
-			__int128 um = __int128(int64_t(b[CELL + axis])) * 1000000 + int64_t(std::floor(b[axis] * 1e6));
+			// The local part is under 2^11 m, so its micrometres fit an int64 and floor is a truncation and a step.
+			const double local = b[axis] * 1e6;
+			int64_t localUm = int64_t(local);
+			localUm -= double(localUm) > local;
+			__int128 um = __int128(int64_t(b[CELL + axis])) * 1000000 + localUm;
 			gridCell.ptr[i * 3 + axis] = int64_t(um >> GRID_SHIFT);
 		}
 		gridParent.ptr[i] = int32_t(i);
@@ -263,6 +267,8 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	for (size_t i = 0; i < count; i++) gridBodies.ptr[gridCursor.ptr[cellBucket(gridCell.ptr + i * 3) & (buckets - 1)]++] = int32_t(i);
 	const double near = reach * reach;
 	size_t npairs = 0;
+	pairA.resize(count * 8 + 64);
+	pairB.resize(count * 8 + 64);
 	using netphys::keys::positional::part1by2;
 	for (size_t a = 0; a < count; a++) {
 		const int64_t *ca = gridCell.ptr + a * 3;
@@ -286,8 +292,10 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 				if (std::fabs(dx) < islandReach && std::fabs(dy) < islandReach && std::fabs(dz) < islandReach)
 					unite(int32_t(lo), int32_t(hi));
 				if (std::fabs(dx) < reach && dx * dx + dy * dy + dz * dz <= near) {
-					pairA.resize(npairs + 1);
-					pairB.resize(npairs + 1);
+					if (npairs == pairA.n) {
+						pairA.resize(npairs * 2 + 64);
+						pairB.resize(npairs * 2 + 64);
+					}
 					pairA.ptr[npairs] = int32_t(lo);
 					pairB.ptr[npairs] = int32_t(hi);
 					npairs++;
@@ -297,8 +305,8 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	}
 	// Gauss-Seidel depends on the pair order and the grid cells move with the origin, so the pairs go to canonical
 	// (a, b) order: a stable counting sort by b, then by a (a radix sort with digits b and a).
-	pairTmpA.resize(npairs + 1);
-	pairTmpB.resize(npairs + 1);
+	pairTmpA.resize(pairA.n);
+	pairTmpB.resize(pairB.n);
 	pairCount.resize(count + 1);
 	for (int pass = 0; pass < 2; pass++) {
 		const int32_t *digit = pass == 0 ? pairB.ptr : pairA.ptr;
