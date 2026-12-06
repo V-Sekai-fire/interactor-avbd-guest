@@ -13,6 +13,7 @@
 #include "avbd_contacts.cpp"
 #include <lean/lean.h>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 constexpr size_t BODY = 32, CONTACT = 46, REQUEST = 13, KREQUEST = 16;
@@ -74,4 +75,11 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 	for (size_t i = 0; i < requests * CONTACT; i++) t[bodyEnd + i] = double(out.ptr[i]);
 	lean_dec(state);
 	return s;
+}
+
+// The first n doubles of a FloatArray, copied in one go (Lean's FloatArray has no extract).
+extern "C" lean_obj_res cube_float_prefix(b_lean_obj_arg s, size_t n) {
+	lean_object *r = lean_alloc_sarray(sizeof(double), n, n);
+	memcpy(lean_float_array_cptr(r), lean_float_array_cptr(s), n * sizeof(double));
+	return r;
 }

@@ -31,7 +31,6 @@ def rotateFn (name : String) (inverse : Bool) : SlangFunctionDecl :=
 
 def buildFn : SlangFunctionDecl :=
   let ro := v "ro"
-  let oo := v "oo"
   let wr3 (k : Nat) (x : E) := st3 (fun i => .index (v "out") i) (v "w" + u k) x
   let old (k : Nat) : E := .index (v "old") (v "o" + u k)
   let oldv (k : Nat) : E := call "float3" [old k, old (k + 1), old (k + 2)]
