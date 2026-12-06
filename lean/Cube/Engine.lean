@@ -294,14 +294,15 @@ def contactParams (margin penaltyMin : Float) : FloatArray :=
 @[inline] def manifoldEntry (key first added : Nat) : Nat :=
   ((key.toUInt64 <<< 32) + (first.toUInt64 <<< 4) + added.toUInt64).toNat
 
-/-- Binary search of last step's manifolds for key; returns (first contact, count) or (0, 0). -/
-partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat × Nat :=
-  if lo >= hi then (0, 0)
+/-- Binary search of last step's manifolds for key; returns its packed entry, or 0 (which unpacks to (0, 0)) when
+    absent, so the search allocates no pair. -/
+partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat :=
+  if lo >= hi then 0
   else
     let mid := (lo + hi) / 2
     let e := manifolds[mid]!
     let k := e >>> 32
-    if k == key then ((e >>> 4) % 268435456, e % 16)
+    if k == key then e
     else if k < key then findManifold manifolds key (mid + 1) hi
     else findManifold manifolds key lo mid
 
@@ -349,7 +350,9 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let qz := s0.get! (ob + 6)
   let floor := w.count
   let key := floor * (w.count + 1) + i
-  let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
+  let found := findManifold w.manifolds key 0 w.manifolds.size
+  let oldFirst := (found >>> 4) % 268435456
+  let oldCount := found % 16
   let first := contacts0
   let n0 := s0.size
   let s := floorCorners w.margin floor i px py pz qw qx qy qz oldFirst oldCount 0 s0 0
@@ -426,7 +429,9 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
           edgeN := n
   if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0, parent0⟩
   let key := a * (w.count + 1) + b
-  let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
+  let found := findManifold w.manifolds key 0 w.manifolds.size
+  let oldFirst := (found >>> 4) % 268435456
+  let oldCount := found % 16
   let oldBase := (w.count + 1) * BS
   let first := contacts0
   let mut s := s0
