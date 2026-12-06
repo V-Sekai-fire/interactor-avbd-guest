@@ -40,19 +40,23 @@ def floorPass : List SlangStmt :=
   let half := pv 8
   let axis (bit : E) : E := sel (eq bit (u 0)) half (-half)
   [ let1 U "nreq" (call "int" [.index (v "sizes") (u 0)])
-  , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 1)])
+  , let1 U "ncubes" (call "int" [.index (v "sizes") (u 1)])
+  , .forCount "i" (u 0) (v "ncubes")
       [ let1 F4 "fin" (.index (v "floorIn") (v "i"))
       , let1 F4 "qc" (.index (v "rotation") (v "i"))
       , let1 U "first" (v "nreq")
       , let1 U "added" (u 0)
       , .ifThen (lt (mem (v "fin") "w" - pv 7) (pv 0))
-          [ .forCount "k" (u 0) (u 8)
-              [ let1 F3 "corner" (call "float3" [axis (.bin "&" (v "k") (u 1)), axis (.bin "&" (.bin ">>" (v "k") (u 1)) (u 1)),
-                  axis (.bin ">>" (v "k") (u 2))])
-              , let1 F3 "off" (call "rotate" [v "qc", v "corner"])
-              , .ifThen (andE (lt (mem (v "fin") "w" + mem (v "off") "y") (pv 0)) (lt (v "added") (u 4)))
-                  ([ let1 U "wq" (v "nreq" * u 16)
-                   , set (req (v "wq")) (call "float" [call "int" [.index (v "sizes") (u 1)]])
+          ((List.range 4).map (fun k =>
+              let corner := call "float3" [axis (u (k % 2)), axis (u (k / 2 % 2)), axis (u (k / 4))]
+              let1 F3 s!"o{k}" (call "rotate" [v "qc", corner]))
+          -- Corner 7 - k is corner k negated, and so is its rotation, exactly (each step is linear, rounding is odd).
+          ++ (List.range 8).map (fun k =>
+              let off : E := if k < 4 then v s!"o{k}" else -(v s!"o{7 - k}")
+              .ifThen (andE (lt (mem (v "fin") "w" + mem off "y") (pv 0)) (lt (v "added") (u 4)))
+                  ([ let1 F3 "off" off
+                   , let1 U "wq" (v "nreq" * u 16)
+                   , set (req (v "wq")) (call "float" [v "ncubes"])
                    , set (req (v "wq" + u 1)) (call "float" [v "i"]) ]
                    ++ st3 req (v "wq" + u 2) (call "float3" [f 0.0, f (-1.0), f 0.0])
                    ++ st3 req (v "wq" + u 5) (call "float3" [mem (v "off") "x" + mem (v "fin") "x", pv 9,
@@ -62,7 +66,7 @@ def floorPass : List SlangStmt :=
                    ++ [ set (req (v "wq" + u 14)) (f 0.0), set (req (v "wq" + u 15)) (f 0.0)
                       , set (.index (v "oldRange") (v "nreq" * u 2)) (.index (v "oldFloor") (v "i" * u 2))
                       , set (.index (v "oldRange") (v "nreq" * u 2 + u 1)) (.index (v "oldFloor") (v "i" * u 2 + u 1))
-                      , set (v "nreq") (v "nreq" + u 1), set (v "added") (v "added" + u 1) ]) [] ] ] []
+                      , set (v "nreq") (v "nreq" + u 1), set (v "added") (v "added" + u 1) ]) [])) []
       , set (.index (v "floorOut") (v "i" * u 2)) (v "first")
       , set (.index (v "floorOut") (v "i" * u 2 + u 1)) (v "added") ]
   , set (.index (v "sizes") (u 0)) (v "nreq") ]
