@@ -69,10 +69,29 @@ def emitPair (nab xA xB : E) : List SlangStmt :=
      , set (.index (v "oldRange") (v "nreq" * u 2 + u 1)) (v "oldCount")
      , set (v "nreq") (v "nreq" + u 1), set (v "added") (v "added" + u 1) ]
 
+/-- This step's manifolds by counting sort on body a (the same count, prefix and scatter as Solve's `csr`), in pair
+    order within a bucket: `manOut` holds the offsets per body, then (b, first, count) per manifold. -/
+def manifoldBuckets : List SlangStmt :=
+  let off (i : E) : E := .index (v "manOut") i
+  let cur (i : E) : E := .index (v "manCur") i
+  [ forI "i" (u 0) (v "ncount" + u 2) [set (off (v "i")) (u 0)]
+  , forI "m" (u 0) (v "nman")
+      [ let1 U "ma" (call "int" [.index (v "newMan") (v "m" * u 4)])
+      , set (off (v "ma" + u 1)) (off (v "ma" + u 1) + u 1) ]
+  , forI "i" (u 0) (v "ncount" + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
+  , forI "i" (u 0) (v "ncount" + u 2) [set (cur (v "i")) (off (v "i"))]
+  , forI "m" (u 0) (v "nman")
+      [ let1 U "ma" (call "int" [.index (v "newMan") (v "m" * u 4)])
+      , let1 U "slot" (v "manBase" + cur (v "ma") * u 3)
+      , set (cur (v "ma")) (cur (v "ma") + u 1)
+      , set (off (v "slot")) (.index (v "newMan") (v "m" * u 4 + u 1))
+      , set (off (v "slot" + u 1)) (.index (v "newMan") (v "m" * u 4 + u 2))
+      , set (off (v "slot" + u 2)) (.index (v "newMan") (v "m" * u 4 + u 3)) ] ]
+
 /-- The cube-cube narrowphase over the candidate pairs Lean's sweep queued (a < b, `pairIds`, and b's position less
     a's in `pairIn`): separating axes, then one edge-edge point or the incident face clipped to the reference face,
     reduced to at most four points; each point becomes a request, matched against last step's manifold of the pair
-    (`oldMan`, (key, first, count) sorted by key). The new manifolds go to `newMan` in pair order. Works in a's
+    (`oldMan`, bucketed by body a). The new manifolds go to `newMan` in pair order, then into buckets in `manOut`. Works in a's
     frame, so only differences enter float. -/
 def pairPass : List SlangStmt :=
   let half := v "half"
@@ -172,7 +191,9 @@ def pairPass : List SlangStmt :=
   , let1 F "half" (pv 8)
   , let1 U "npairs" (call "int" [.index (v "sizes") (u 0)])
   , let1 U "ncount" (call "int" [.index (v "sizes") (u 1)])
+  -- sizes[2] is 1 when oldMan holds last step's manifolds of this many cubes: offsets per body, then entries.
   , let1 U "nold" (call "int" [.index (v "sizes") (u 2)])
+  , let1 U "manBase" (v "ncount" + u 2)
   , forI "pi" (u 0) (v "npairs") (
       [ let1 U "a" (call "int" [.index (v "pairIds") (v "pi" * u 2)])
       , let1 U "b" (call "int" [.index (v "pairIds") (v "pi" * u 2 + u 1)])
@@ -188,26 +209,25 @@ def pairPass : List SlangStmt :=
           [ let1 F "edgeSep" (f (-1.0e30)), let1 U "edgeI" (u 0), let1 U "edgeJ" (u 0), let1 F3 "edgeN" (f 0.0) ]
           ++ ((List.range 3).foldr (fun i acc => (List.range 3).foldr (fun j acc2 => edge i j ++ acc2) acc) [])
           ++ [ .ifThen (le (v "edgeSep") margin) (
-              [ let1 U "key" ((v "a" + u 1) * (v "ncount" + u 1) + v "b")
-              , let1 U "oldFirst" (u 0), let1 U "oldCount" (u 0)
-              , let1 U "lo" (u 0), let1 U "hi" (v "nold")
-              , .whileLoop (lt (v "lo") (v "hi"))
-                  [ let1 U "mid" ((v "lo" + v "hi") / u 2)
-                  , let1 U "mk" (call "int" [.index (v "oldMan") (v "mid" * u 3)])
-                  , .ifThen (eq (v "mk") (v "key"))
-                      [ set (v "oldFirst") (call "int" [.index (v "oldMan") (v "mid" * u 3 + u 1)])
-                      , set (v "oldCount") (call "int" [.index (v "oldMan") (v "mid" * u 3 + u 2)])
-                      , set (v "lo") (v "hi") ]
-                      [.ifThen (lt (v "mk") (v "key")) [set (v "lo") (v "mid" + u 1)] [set (v "hi") (v "mid")]] ]
+              [ let1 U "oldFirst" (u 0), let1 U "oldCount" (u 0)
+              -- Last step's manifolds of body a, a bucket of its counting sort: at most its neighbours.
+              , .ifThen (eq (v "nold") (u 1))
+                  [ forI "mi" (call "int" [.index (v "oldMan") (v "a")]) (call "int" [.index (v "oldMan") (v "a" + u 1)])
+                      [ .ifThen (eq (call "int" [.index (v "oldMan") (v "manBase" + v "mi" * u 3)]) (v "b"))
+                          [ set (v "oldFirst") (call "int" [.index (v "oldMan") (v "manBase" + v "mi" * u 3 + u 1)])
+                          , set (v "oldCount") (call "int" [.index (v "oldMan") (v "manBase" + v "mi" * u 3 + u 2)]) ] [] ] ] []
               , let1 U "first" (v "nreq"), let1 U "added" (u 0)
               , .ifThen (gt (v "edgeSep") (v "faceSep" + f 0.01)) edgeCase faceCase
               , .ifThen (gt (v "added") (u 0))
-                  [ set (.index (v "newMan") (v "nman" * u 3)) (v "key")
-                  , set (.index (v "newMan") (v "nman" * u 3 + u 1)) (v "first")
-                  , set (.index (v "newMan") (v "nman" * u 3 + u 2)) (v "added")
+                  [ set (.index (v "newMan") (v "nman" * u 4)) (v "a")
+                  , set (.index (v "newMan") (v "nman" * u 4 + u 1)) (v "b")
+                  , set (.index (v "newMan") (v "nman" * u 4 + u 2)) (v "first")
+                  , set (.index (v "newMan") (v "nman" * u 4 + u 3)) (v "added")
                   , set (v "nman") (v "nman" + u 1) ] [] ]) [] ]) [] ])
   , set (.index (v "sizes") (u 0)) (v "nreq")
-  , set (.index (v "sizes") (u 3)) (v "nman") ]
+  , set (.index (v "sizes") (u 3)) (v "nman") ] ++ manifoldBuckets
+
+
 
 /-- The floor narrowphase, before the records: each cube's corners below the margin over the floor plane y = 0, at
     most four in corner order, appended as requests after the pair requests Lean queued, each matched against the
@@ -333,7 +353,8 @@ def contactsModule : SlangShaderModule :=
                  bnd 3 "old" (.roBuf F), bnd 4 "out" (.rwBuf F), bnd 5 "sizes" (.rwBuf U), bnd 6 "params" (.roBuf F),
                  bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U),
                  bnd 10 "pairIds" (.roBuf U), bnd 11 "pairIn" (.roBuf F4), bnd 12 "oldMan" (.roBuf U),
-                 bnd 13 "newMan" (.rwBuf U), bnd 14 "poly" (.rwBuf F) ]
+                 bnd 13 "newMan" (.rwBuf U), bnd 14 "poly" (.rwBuf F),
+                 bnd 15 "manOut" (.rwBuf U), bnd 16 "manCur" (.rwBuf U) ]
     functions := [rotateFn "rotate" false, rotateFn "rotateInverse" true, buildFn] }
 
 end AvbdSlang

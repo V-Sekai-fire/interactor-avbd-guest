@@ -177,8 +177,8 @@ structure World where
   count : Nat
   contacts : Nat
   order : Array Nat
-  /-- Last step's manifolds as int32 (key, first contact, contact count), sorted by key; the contact kernel matches
-      against them. -/
+  /-- Last step's manifolds as int32, bucketed by their first body by the contact kernel's counting sort: offsets
+      per body, then (b, first contact, contact count); the kernel matches against them. -/
   manifolds : ByteArray
   island : Array Nat
   contactsLastStep : Nat

@@ -13,7 +13,6 @@
 #include "avbd_contacts.cpp"
 #include <lean/lean.h>
 #include "cube_layout.h"
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -32,12 +31,12 @@ template <typename T> struct Grow {
 Grow<float> request, rotation, params;
 Grow<int32_t> range, sizes, oldFloorEmpty;
 Grow<float> floorIn, pairIn, poly;
-Grow<int32_t> pairIds, newMan;
+Grow<int32_t> pairIds, newMan, manOut, manCur;
 }
 
 // Returns (records, floor ranges, manifolds). Lean's sweep queues candidate pairs (a < b, packed a * 65536 + b); the
 // kernel runs their narrowphase, appends the floor contacts after them, and reports each cube's floor contacts
-// (first, count) and each touching pair's manifold (key, first, count), sorted here by key for the next step's match.
+// (first, count) and each touching pair's manifold (b, first, count) bucketed by a, for the next step's match.
 extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, b_lean_obj_arg oldFloor,
 		b_lean_obj_arg oldManifolds, b_lean_obj_arg pairs, size_t count, size_t oldContacts, b_lean_obj_arg paramArray) {
 	const double *d = lean_float_array_cptr(state);
@@ -47,7 +46,9 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	range.resize(most * 2 + 1);
 	pairIds.resize(npairs * 2 + 1);
 	pairIn.resize(npairs * 4 + 4);
-	newMan.resize(npairs * 3 + 3);
+	newMan.resize(npairs * 4 + 4);
+	manOut.resize(count + 2 + npairs * 3 + 3);
+	manCur.resize(count + 2);
 	poly.resize(160);
 	for (size_t r = 0; r < npairs; r++) {
 		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
@@ -77,7 +78,11 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		for (size_t i = 0; i < count * 2; i++) oldFloorEmpty.ptr[i] = 0;
 		oldF = oldFloorEmpty.ptr;
 	}
-	const size_t nold = lean_sarray_size(oldManifolds) / (3 * sizeof(int32_t));
+	// Last step's manifold buckets (offsets per body, then entries) when they are of this many cubes; a reset
+	// starts empty.
+	const size_t oldInts = lean_sarray_size(oldManifolds) / sizeof(int32_t);
+	const bool oldValid = oldInts >= count + 2 &&
+		size_t(reinterpret_cast<const int32_t *>(lean_sarray_cptr(oldManifolds))[count + 1]) * 3 + count + 2 == oldInts;
 	lean_object *floors = lean_alloc_sarray(1, count * 2 * sizeof(int32_t), count * 2 * sizeof(int32_t));
 	float *old = reinterpret_cast<float *>(lean_sarray_cptr(oldRecords));
 	lean_object *records = lean_alloc_sarray(1, 0, most * CONTACT * sizeof(float));
@@ -85,7 +90,7 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	sizes.resize(4);
 	sizes.ptr[0] = int32_t(npairs);
 	sizes.ptr[1] = int32_t(count);
-	sizes.ptr[2] = int32_t(nold);
+	sizes.ptr[2] = oldValid ? 1 : 0;
 	sizes.ptr[3] = 0;
 	const double *p = lean_float_array_cptr(paramArray);
 	params.resize(10);
@@ -95,19 +100,16 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
 		{const_cast<int32_t *>(oldF), count * 2}, {reinterpret_cast<int32_t *>(lean_sarray_cptr(floors)), count * 2},
 		{pairIds.ptr, pairIds.n}, {reinterpret_cast<Vector<float, 4> *>(pairIn.ptr), npairs + 1},
-		{const_cast<int32_t *>(reinterpret_cast<const int32_t *>(lean_sarray_cptr(oldManifolds))), nold * 3},
-		{newMan.ptr, newMan.n}, {poly.ptr, poly.n}};
+		{const_cast<int32_t *>(reinterpret_cast<const int32_t *>(lean_sarray_cptr(oldManifolds))), oldInts},
+		{newMan.ptr, newMan.n}, {poly.ptr, poly.n}, {manOut.ptr, manOut.n}, {manCur.ptr, manCur.n}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	contacts_main_0(&v, nullptr, &g);
 	lean_to_sarray(records)->m_size = size_t(sizes.ptr[0]) * CONTACT * sizeof(float);
-	// Sorted by key (unique per pair, so the order is total): the sweep finds pairs in x order, not key order.
-	const size_t nman = size_t(sizes.ptr[3]);
-	lean_object *manifolds = lean_alloc_sarray(1, nman * 3 * sizeof(int32_t), nman * 3 * sizeof(int32_t));
-	struct Entry { int32_t key, first, count; };
-	Entry *m = reinterpret_cast<Entry *>(lean_sarray_cptr(manifolds));
-	memcpy(m, newMan.ptr, nman * sizeof(Entry));
-	std::sort(m, m + nman, [](const Entry &x, const Entry &y) { return x.key < y.key; });
+	// The kernel bucketed this step's manifolds by body a (a counting sort): offsets per body, then entries.
+	const size_t manInts = count + 2 + size_t(sizes.ptr[3]) * 3;
+	lean_object *manifolds = lean_alloc_sarray(1, manInts * sizeof(int32_t), manInts * sizeof(int32_t));
+	memcpy(lean_sarray_cptr(manifolds), manOut.ptr, manInts * sizeof(int32_t));
 	lean_object *rest = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(rest, 0, floors);
 	lean_ctor_set(rest, 1, manifolds);
