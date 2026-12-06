@@ -18,7 +18,12 @@ def main (args : List String) : IO Unit := do
   let seed := (args[3]?.getD "0").toNat!
   let defect := (args[4]?.getD "0").toNat!
   let kernel := (args[5]?.getD "1") == "1"
-  let mut w := Cube.reset cubes layout seed defect kernel
+  let w0 := Cube.reset cubes layout seed defect kernel
+  let mut w := match args[6]? with
+    | some n => if defect == 1 then w0 else { w0 with iterations := n.toNat! }
+    | none => w0
+  if let some b := args[7]? then w := { w with beta := b.toNat!.toFloat }
+  if let some m := args[8]? then w := { w with penaltyMin := m.toNat!.toFloat }
   let start0 := w.s
   let start ← IO.monoNanosNow
   for _ in [0:ticks] do

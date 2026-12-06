@@ -95,9 +95,9 @@ def DT : Float := 0.015625
 
 -- AVBD (Giles et al. 2025, after savant117/avbd-demo3d): its defaults, with the collision margin scaled from
 -- the demo's 1 m boxes to these 0.2 m cubes.
-def ITERATIONS : Nat := 10
+def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06 at BETA 1e5: 3 holds every level 8/8, 2 loses four
 def ALPHA : Float := 0.99 -- stabilisation: share of the step-start error kept
-def BETA : Float := 10000.0 -- penalty ramp
+def BETA : Float := 100000.0 -- penalty ramp; frontier harness 2026-12-06: 1e4 lost the 8-tower (0/8), 1e5 holds all levels
 def GAMMA : Float := 0.999 -- warm-start decay
 def PENALTY_MIN : Float := 1.0
 def PENALTY_MAX : Float := 10000000000.0
@@ -184,6 +184,9 @@ structure World where
   iterations : Nat := ITERATIONS
   margin : Float := MARGIN
   gravity : Float := GRAVITY
+  /-- The penalty ramp and floor (Eqs. 16, 19); the harness varies them. -/
+  beta : Float := BETA
+  penaltyMin : Float := PENALTY_MIN
   /-- Iterate in the Slang kernel (true) or in Lean, the oracle (false). -/
   kernel : Bool := true
 
@@ -249,7 +252,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity kernel
+    iterations margin gravity BETA PENALTY_MIN kernel
   return world
 
 /-! ## Contacts -/
@@ -263,7 +266,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 /-- Appends one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b.
     A point of last step's manifold (old contacts at [oldFirst, oldFirst + oldCount)) whose b-space anchor is
     within 5 mm carries over its penalty, lambda and stick, and while it sticks, its anchors (static friction). -/
-def pushContact (margin : Float) (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatArray) (a b : Nat)
+def pushContact (margin penaltyMin : Float) (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatArray) (a b : Nat)
     (nab xA xB : V3) : FloatArray := Id.run do
   let oa := a * BS
   let ob := b * BS
@@ -294,7 +297,7 @@ def pushContact (margin : Float) (old : FloatArray) (oldBase oldFirst oldCount :
   let d := (pa + rAw) - (pb + rBw)
   let c0 : V3 := ⟨n.dot d + margin, t1.dot d, t2.dot d⟩
   let lambda0 := lambda * (ALPHA * GAMMA)
-  let clampPenalty (x : Float) : Float := max PENALTY_MIN (min PENALTY_MAX (x * GAMMA))
+  let clampPenalty (x : Float) : Float := max penaltyMin (min PENALTY_MAX (x * GAMMA))
   let penalty0 : V3 := ⟨clampPenalty penalty.x, clampPenalty penalty.y, clampPenalty penalty.z⟩
   let mut s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
   s := push3 (push3 (push3 s n) t1) t2
@@ -340,7 +343,7 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
       if k / 4 == 0 then HALF else -HALF⟩
     let c := p + rotate q local_
     if c.y < w.margin && added < 4 then
-      s := pushContact w.margin w.s oldBase oldFirst oldCount s floor i ⟨F_0_0, F_1_0, F_0_0⟩ ⟨c.x, F_0_0, c.z⟩ c
+      s := pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s floor i ⟨F_0_0, F_1_0, F_0_0⟩ ⟨c.x, F_0_0, c.z⟩ c
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
   return { s, manifolds, contacts := contacts0 + added }
@@ -438,7 +441,7 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     let sb := max (-HALF) (min HALF (e * sa + f))
     let xa := pa + ua * sa
     let xb := pb + ub * sb
-    s := pushContact w.margin w.s oldBase oldFirst oldCount s a b n xa xb
+    s := pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b n xa xb
     added := 1
   else
     -- Face against face: clip the incident face to the reference face.
@@ -494,8 +497,8 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     for p in kept do
       let onReference := rc + r1 * p.x + r2 * p.y
       let onIncident := onReference + n * p.z
-      s := if refIsA then pushContact w.margin w.s oldBase oldFirst oldCount s a b nab onReference onIncident
-        else pushContact w.margin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
+      s := if refIsA then pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onReference onIncident
+        else pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
   return { s, manifolds, contacts := contacts0 + added }
@@ -674,16 +677,16 @@ def movedAQuantum (a b : FloatArray) (count : Nat) : Bool := Id.run do
   return false
 
 /-- The dual update of one contact (Eqs. 11, 16). -/
-def dual (base : Nat) (s : FloatArray) (c : Nat) : FloatArray :=
+def dual (beta : Float) (base : Nat) (s : FloatArray) (c : Nat) : FloatArray :=
   let o := base + c * CS
   let a := toIndex (s.get! o)
   let b := toIndex (s.get! (o + 1))
   let (cv, f, scale, bound) := evaluate s o (a * BS) (b * BS)
   let s := wr3 s (o + 23) f
   let k := rd3 s (o + 20)
-  let s := if f.x < F_0_0 then s.set! (o + 20) (min (k.x + BETA * cv.x.abs) PENALTY_MAX) else s
+  let s := if f.x < F_0_0 then s.set! (o + 20) (min (k.x + beta * cv.x.abs) PENALTY_MAX) else s
   if scale <= bound then
-    let s := (s.set! (o + 21) (min (k.y + BETA * cv.y.abs) PENALTY_MAX)).set! (o + 22) (min (k.z + BETA * cv.z.abs) PENALTY_MAX)
+    let s := (s.set! (o + 21) (min (k.y + beta * cv.y.abs) PENALTY_MAX)).set! (o + 22) (min (k.z + beta * cv.z.abs) PENALTY_MAX)
     s.set! (o + 26) (if (cv.y * cv.y + cv.z * cv.z).sqrt < STICK_THRESHOLD then F_1_0 else F_0_0)
   else s
 
@@ -738,7 +741,7 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (count contacts iterations : USize)
   (offsets list : @& Array Nat) (params : @& FloatArray) : FloatArray
 
-def kernelParams : FloatArray := ⟨#[DT, ALPHA, BETA, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND]⟩
+def kernelParams (beta : Float) : FloatArray := ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND]⟩
 
 def step (w : World) : World := Id.run do
   let count := w.count
@@ -793,12 +796,12 @@ def step (w : World) : World := Id.run do
     cursor := cursor.modify b (· + 1)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
-    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize offsets list kernelParams
+    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize offsets list (kernelParams w.beta)
   else
     for _ in [0:w.iterations] do
       let before := s
       s := forRange (primal bodyEnd offsets list) 0 count s
-      s := forRange (dual bodyEnd) 0 contacts s
+      s := forRange (dual w.beta bodyEnd) 0 contacts s
       if !movedAQuantum before s count then break
   s := forRange endStep 0 count s
   return { w with s, contacts, order, manifolds, island, contactsLastStep := contacts }
