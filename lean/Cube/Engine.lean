@@ -266,11 +266,15 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 /-- Queues one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b, with
     the range of last step's contacts of its manifold to match; the contact kernel (slang/AvbdSlang/Contacts.lean)
     turns each request into its record: anchors, warm start, basis, C0 and Jacobians. -/
+@[inline] def pushRequest (s : FloatArray) (a b : Nat) (nx ny nz ax ay az bx by_ bz : Float) (oldFirst oldCount : Nat)
+    : FloatArray :=
+  let s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
+  let s := ((((((((s.push nx).push ny).push nz).push ax).push ay).push az).push bx).push by_).push bz
+  (s.push oldFirst.toUInt64.toFloat).push oldCount.toUInt64.toFloat
+
 def pushContact (_margin _penaltyMin : Float) (_old : FloatArray) (_oldBase oldFirst oldCount : Nat) (s : FloatArray)
     (a b : Nat) (nab xA xB : V3) : FloatArray :=
-  let s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
-  let s := push3 (push3 (push3 s nab) xA) xB
-  (s.push oldFirst.toUInt64.toFloat).push oldCount.toUInt64.toFloat
+  pushRequest s a b nab.x nab.y nab.z xA.x xA.y xA.z xB.x xB.y xB.z oldFirst oldCount
 
 def REQUEST : Nat := 13
 
@@ -298,26 +302,40 @@ structure Gen where
   manifolds : Array Nat
   contacts : Nat
 
-/-- The cube's corners against the floor plane y = 0. -/
+/-- Corner k of the cube in its own frame, one axis: + for bit 0 of the axis's digit, − for 1. -/
+@[inline] def cornerAxis (bit : Bool) : Float := if bit then -HALF else HALF
+
+/-- Contacts of cube i with the floor plane y = 0: its corners below the margin, at most four. Scalar locals only, so the
+    corner loop allocates nothing; the rotation keeps `rotate`'s order of operations. -/
 def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let ⟨s0, manifolds0, contacts0⟩ := g
   let ob := i * BS
-  let p := rd3 s0 ob
-  if p.y - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0⟩
-  let q := rdQ s0 (ob + 3)
+  let px := s0.get! ob
+  let py := s0.get! (ob + 1)
+  let pz := s0.get! (ob + 2)
+  if py - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0⟩
+  let qw := s0.get! (ob + 3)
+  let qx := s0.get! (ob + 4)
+  let qy := s0.get! (ob + 5)
+  let qz := s0.get! (ob + 6)
   let floor := w.count
   let key := floor * (w.count + 1) + i
   let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
-  let oldBase := (w.count + 1) * BS
   let first := contacts0
   let mut s := s0
   let mut added := 0
   for k in [0:8] do
-    let local_ : V3 := ⟨if k % 2 == 0 then HALF else -HALF, if (k / 2) % 2 == 0 then HALF else -HALF,
-      if k / 4 == 0 then HALF else -HALF⟩
-    let c := p + rotate q local_
-    if c.y < w.margin && added < 4 then
-      s := pushContact w.margin w.penaltyMin w.s oldBase oldFirst oldCount s floor i ⟨F_0_0, F_1_0, F_0_0⟩ ⟨c.x, F_0_0, c.z⟩ c
+    let vx := cornerAxis (k % 2 != 0)
+    let vy := cornerAxis ((k / 2) % 2 != 0)
+    let vz := cornerAxis (k / 4 != 0)
+    let tx := (qy * vz - qz * vy) * F_2_0
+    let ty := (qz * vx - qx * vz) * F_2_0
+    let tz := (qx * vy - qy * vx) * F_2_0
+    let cx := px + ((vx + tx * qw) + (qy * tz - qz * ty))
+    let cy := py + ((vy + ty * qw) + (qz * tx - qx * tz))
+    let cz := pz + ((vz + tz * qw) + (qx * ty - qy * tx))
+    if cy < w.margin && added < 4 then
+      s := pushRequest s floor i F_0_0 F_1_0 F_0_0 cx F_0_0 cz cx cy cz oldFirst oldCount
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
   return { s, manifolds, contacts := contacts0 + added }
