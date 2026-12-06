@@ -891,9 +891,11 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
           s := s.set! (o2 + 7 + c) (clampAbs (readF64 input (o + 8 + 8 * c)) F_100_0)
           s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) F_200_0)
         w := { w with s }
-  for i in [0:w.count] do
-    if w.held[i]! then
-      w := { w with s := driveHeld w i }
+  -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
+  if ops > 0 then
+    for i in [0:w.count] do
+      if w.held[i]! then
+        w := { w with s := driveHeld w i }
   return step w
 
 @[inline] def pushU32 (b : ByteArray) (v : Nat) : ByteArray :=
@@ -914,10 +916,11 @@ def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
   b := pushU32 b w.count
   b := pushU64 b (digest w)
   b := pushU64 b w.contactsLastStep.toUInt64
-  let flags := (Array.range w.count).map fun i =>
+  let mut flags : Array UInt32 := Array.emptyWithCapacity w.count
+  for i in [0:w.count] do
     let isl : UInt32 := Nat.toUInt32 w.island[i]!
     let bit : UInt32 := if w.forced[i]! then 2 else 0
-    bit ||| (isl <<< (8 : UInt32))
+    flags := flags.push (bit ||| (isl <<< (8 : UInt32)))
   b := emitBodies b w.s w.count.toUSize BS.toUSize flags
   return b
 
