@@ -13,6 +13,7 @@
 #include "avbd_contacts.cpp"
 #include <lean/lean.h>
 #include "cube_layout.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -100,17 +101,13 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	v.endGroupID = {1, 1, 1};
 	contacts_main_0(&v, nullptr, &g);
 	lean_to_sarray(records)->m_size = size_t(sizes.ptr[0]) * CONTACT * sizeof(float);
-	// Insertion sort by key: the manifolds arrive nearly in key order (the sweep runs in x order).
+	// Sorted by key (unique per pair, so the order is total): the sweep finds pairs in x order, not key order.
 	const size_t nman = size_t(sizes.ptr[3]);
 	lean_object *manifolds = lean_alloc_sarray(1, nman * 3 * sizeof(int32_t), nman * 3 * sizeof(int32_t));
-	int32_t *m = reinterpret_cast<int32_t *>(lean_sarray_cptr(manifolds));
-	for (size_t i = 0; i < nman; i++) {
-		int32_t e0 = newMan.ptr[i * 3], e1 = newMan.ptr[i * 3 + 1], e2 = newMan.ptr[i * 3 + 2];
-		size_t j = i;
-		for (; j > 0 && m[(j - 1) * 3] > e0; j--)
-			for (int c = 0; c < 3; c++) m[j * 3 + c] = m[(j - 1) * 3 + c];
-		m[j * 3] = e0; m[j * 3 + 1] = e1; m[j * 3 + 2] = e2;
-	}
+	struct Entry { int32_t key, first, count; };
+	Entry *m = reinterpret_cast<Entry *>(lean_sarray_cptr(manifolds));
+	memcpy(m, newMan.ptr, nman * sizeof(Entry));
+	std::sort(m, m + nman, [](const Entry &x, const Entry &y) { return x.key < y.key; });
 	lean_object *rest = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(rest, 0, floors);
 	lean_ctor_set(rest, 1, manifolds);
