@@ -710,17 +710,18 @@ def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
   wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
 
+/-- Insertion step: shifts the entries above slot j whose x exceeds the key's right, then places the key. A recursive
+    function rather than a `while`, which would box its captured locals every pass. -/
+partial def insertAt (s : FloatArray) (key : Nat) (x : Float) (order : Array Nat) (j : Nat) : Array Nat :=
+  if j > 0 && s.get! (order[j - 1]! * BS) > x then insertAt s key x (order.set! j order[j - 1]!) (j - 1)
+  else order.set! j key
+
 /-- Insertion sort of the cube order by x; nearly sorted from the last step, so close to linear. -/
 def sortOrder (s : FloatArray) (order : Array Nat) : Array Nat := Id.run do
   let mut order := order
   for i in [1:order.size] do
     let key := order[i]!
-    let x := s.get! (key * BS)
-    let mut j := i
-    while j > 0 && s.get! (order[j - 1]! * BS) > x do
-      order := order.set! j order[j - 1]!
-      j := j - 1
-    order := order.set! j key
+    order := insertAt s key (s.get! (key * BS)) order i
   return order
 
 partial def unionFind (parent : Array Nat) (i : Nat) : Nat :=
@@ -741,6 +742,24 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
 
+/-- The sweep from body a over the bodies after it in x order, while they lie within window along x: joins islands
+    and queues cube-cube contacts. Scalar locals and recursion only, so a pass allocates nothing. -/
+partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : Float) (a ib : Nat) (g : Gen)
+    (parent : Array Nat) : Gen × Array Nat :=
+  if ib >= count then (g, parent) else
+  let b := order[ib]!
+  let oa := a * BS
+  let ob := b * BS
+  let xa := g.s.get! oa
+  if !(g.s.get! ob - xa < window) then (g, parent) else
+  let dx := g.s.get! ob - xa
+  let dy := g.s.get! (ob + 1) - g.s.get! (oa + 1)
+  let dz := g.s.get! (ob + 2) - g.s.get! (oa + 2)
+  let parent := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then unite parent a b
+    else parent
+  let g := if dx.abs < reach then (if a < b then cubeContacts w g a b else cubeContacts w g b a) else g
+  sweep w order count reach window a (ib + 1) g parent
+
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
@@ -755,19 +774,7 @@ def step (w : World) : World := Id.run do
   let reach := F_2_0 * BOUND + w.margin
   let mut parent := Array.range count
   for ia in [0:count] do
-    let a := order[ia]!
-    let xa := g.s.get! (a * BS)
-    let mut ib := ia + 1
-    while ib < count && g.s.get! (order[ib]! * BS) - xa < max reach ISLAND_REACH do
-      let b := order[ib]!
-      let pa := rd3 g.s (a * BS)
-      let pb := rd3 g.s (b * BS)
-      let d := pb - pa
-      if d.x.abs < ISLAND_REACH && d.y.abs < ISLAND_REACH && d.z.abs < ISLAND_REACH then
-        parent := unite parent a b
-      if d.x.abs < reach then
-        g := if a < b then cubeContacts old g a b else cubeContacts old g b a
-      ib := ib + 1
+    (g, parent) := sweep old order count reach (max reach ISLAND_REACH) order[ia]! (ia + 1) g parent
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
   let manifolds := g.manifolds.qsort (· < ·)
