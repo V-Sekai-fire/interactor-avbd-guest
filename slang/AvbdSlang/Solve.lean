@@ -64,6 +64,8 @@ def st3 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
 def st4 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
   st3 buf o x ++ [.assign (buf (o + u 3)) (mem x "w")]
 /-- A fused dot product: two roundings fewer than Slang's, the same result on every IEEE target. -/
+def comp (e : E) (k : Nat) : E := mem e (match k with | 0 => "x" | 1 => "y" | _ => "z")
+
 def dot (a b : E) : E :=
   call "fma" [mem a "z", mem b "z", call "fma" [mem a "y", mem b "y", mem a "x" * mem b "x"]]
 
@@ -105,12 +107,35 @@ def forI (name : String) (lo hi : E) (body : List SlangStmt) : SlangStmt :=
     Jacobian rows (ja0..2, jb0..2) and the penalty (pen) it loads serve the primal stamp too. -/
 def cache (i : E) : E := .index (v "cvc") i
 
+/-- The floor basis's component (row r, axis k): 0 for a zero, else its sign (see `basis`). A floor record's angular rows,
+    rBw × axis, are exactly zero along that axis (the contact kernel writes the zero). -/
+def floorBasis (r k : Nat) : Int :=
+  match r, k with
+  | 0, 1 => -1 | 1, 2 => -1 | 2, 0 => 1 | _, _ => 0
+
+/-- A dot product without the term of axis `skip` (exactly zero on the floor), else the same fused sum. -/
+def dotSkip (skip : Nat) (a b : E) : E :=
+  let t (k : Nat) := (comp a k, comp b k)
+  let ts := (List.range 3).filter (· != skip)
+  match ts with
+  | [i, j] => call "fma" [(t j).1, (t j).2, (t i).1 * (t i).2]
+  | _ => dot a b
+
+/-- The axis of the floor basis's row r. -/
+def floorAxis (r : Nat) : Nat := match r with | 0 => 1 | 1 => 2 | _ => 0
+
+/-- Row r of the floor basis dotted with x: its axis's component, signed. -/
+def floorDot (r : Nat) (x : E) : E :=
+  if floorBasis r (floorAxis r) == 1 then comp x (floorAxis r) else -(comp x (floorAxis r))
+
 /-- The constraint value cv of the record at `co` from the body deltas (Taylor form about the step start). -/
 def evaluateCv (floor : Bool) : List SlangStmt :=
   let co := v "co"
   let row (j : E) (ja jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - pv 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
-  let rowB (j : E) (jb : String) (c0 : E) : E := c0 * (f 1.0 - pv 0) - dot j (v "dlb") - dot (v jb) (v "dab")
+  -- Floor rows: the basis row is a signed axis, the angular row zero along it.
+  let rowB (r : Nat) (jb : String) (c0 : E) : E :=
+    c0 * (f 1.0 - pv 0) - floorDot r (v "dlb") - dotSkip (floorAxis r) (v jb) (v "dab")
   [ let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
   , let1 F3 "dlb" (ld3 body (v "ob"))
   , let1 F3 "dab" (ld3 body (v "ob" + u 20))
@@ -118,8 +143,8 @@ def evaluateCv (floor : Bool) : List SlangStmt :=
   -- A on the floor (static, its deltas zero) adds nothing: skip its terms and loads.
   (if floor then
     [ set (v "cv") (call "float3"
-        [ rowB (v "cn") "jb0" (mem (v "c0") "x"), rowB (v "ct1") "jb1" (mem (v "c0") "y")
-        , rowB (v "ct2") "jb2" (mem (v "c0") "z") ]) ]
+        [ rowB 0 "jb0" (mem (v "c0") "x"), rowB 1 "jb1" (mem (v "c0") "y")
+        , rowB 2 "jb2" (mem (v "c0") "z") ]) ]
   else
     [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
     , let1 F3 "dla" (ld3 body (v "oa"))
@@ -168,7 +193,6 @@ def entries : List String :=
   ["l00", "l10", "l11", "l20", "l21", "l22", "a00", "a10", "a11", "a20", "a21", "a22",
    "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
 
-def comp (e : E) (k : Nat) : E := mem e (match k with | 0 => "x" | 1 => "y" | _ => "z")
 
 /-- Stamps one row (linear Jacobian jl, angular ja, stiffness k, force fr) into the system. -/
 def stamp (jl ja k fr : E) : List SlangStmt :=
@@ -225,11 +249,6 @@ def solve : List SlangStmt :=
 
 def scratch (i : E) : E := .index (v "kf") i
 
-/-- The floor basis's component (row r, axis k): 0 for a zero, else its sign (see `basis`). -/
-def floorBasis (r k : Nat) : Int :=
-  match r, k with
-  | 0, 1 => -1 | 1, 2 => -1 | 2, 0 => 1 | _, _ => 0
-
 /-- The stamping statements for entries `names` (see `stampPass`), from kk (stiffness), ff (signed force), the linear
     rows cn, ct1, ct2 and the side's angular rows g0..g2 in scope. -/
 def stampEntries (floor : Bool) (names : List String) (grad : Option String) : List SlangStmt :=
@@ -246,7 +265,10 @@ def stampEntries (floor : Bool) (names : List String) (grad : Option String) : L
     -- On the floor a linear row is a signed unit axis: a product by its zero adds nothing (a signed zero to a
     -- nonzero sum) and a product by its one is a plain sum, so only those terms remain.
     let term (acc : E) (r : Nat) : E :=
-      if !floor || aw then call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc]
+      if !floor then call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc]
+      -- The angular row (and so its scaled form) is zero along the row's axis.
+      else if au && floorBasis r p != 0 then acc
+      else if aw then (if floorBasis r q != 0 then acc else call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc])
       else if au then
         (match floorBasis r q with
          | 0 => acc | 1 => acc + comp (scaled true r) p | _ => acc - comp (scaled true r) p)
@@ -259,6 +281,10 @@ def stampEntries (floor : Bool) (names : List String) (grad : Option String) : L
         let compSum (k : Nat) : E := (List.range 3).foldl (fun acc r =>
           match floorBasis r k with
           | 0 => acc | 1 => acc + comp (v "ff") r | _ => acc - comp (v "ff") r) (comp (v g) k)
+        [set (v g) (call "float3" [compSum 0, compSum 1, compSum 2])]
+      else if floor then
+        let compSum (k : Nat) : E := (List.range 3).foldl (fun acc r =>
+          if floorBasis r k != 0 then acc else call "fma" [comp (jac true r) k, comp (v "ff") r, acc]) (comp (v g) k)
         [set (v g) (call "float3" [compSum 0, compSum 1, compSum 2])]
       else [set (v g) ((List.range 3).foldl (fun acc r =>
         call "fma" [jac (g == "ba") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]

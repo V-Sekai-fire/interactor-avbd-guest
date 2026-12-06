@@ -12,7 +12,7 @@ C++, compiled for RV64 and run as a guest on the FlowRV interpreter.
 - `frontier.sh`: the success harness. It runs 6 levels × 8 seeds against a fixed rule, and checks that each
   planted defect is caught.
 
-The 16-cube resting tick takes 145,297 FlowRV instructions. JoltPhysics takes 206,254 for the same scene
+The 16-cube resting tick takes 135,988 FlowRV instructions. JoltPhysics takes 206,254 for the same scene
 ([interactor-jolt-guest](https://github.com/V-Sekai-fire/interactor-jolt-guest)).
 
 The build scripts still point at the author's desk paths.
