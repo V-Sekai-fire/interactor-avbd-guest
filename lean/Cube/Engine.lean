@@ -316,6 +316,25 @@ structure Gen where
 /-- Corner k of the cube in its own frame, one axis: + for bit 0 of the axis's digit, − for 1. -/
 @[inline] def cornerAxis (bit : Bool) : Float := if bit then -HALF else HALF
 
+/-- Corners k.. of cube i below the margin, at most four, queued as floor requests. Recursion with scalar arguments
+    rather than a `for` over mutable state, which boxes that state every pass. -/
+partial def floorCorners (margin : Float) (floor i : Nat) (px py pz qw qx qy qz : Float) (oldFirst oldCount k : Nat)
+    (s : FloatArray) (added : Nat) : FloatArray × Nat :=
+  if k >= 8 then (s, added) else
+  let vx := cornerAxis (k % 2 != 0)
+  let vy := cornerAxis ((k / 2) % 2 != 0)
+  let vz := cornerAxis (k / 4 != 0)
+  let tx := (qy * vz - qz * vy) * F_2_0
+  let ty := (qz * vx - qx * vz) * F_2_0
+  let tz := (qx * vy - qy * vx) * F_2_0
+  let cx := px + ((vx + tx * qw) + (qy * tz - qz * ty))
+  let cy := py + ((vy + ty * qw) + (qz * tx - qx * tz))
+  let cz := pz + ((vz + tz * qw) + (qx * ty - qy * tx))
+  if cy < margin && added < 4 then
+    floorCorners margin floor i px py pz qw qx qy qz oldFirst oldCount (k + 1)
+      (pushRequest s floor i F_0_0 F_1_0 F_0_0 cx F_0_0 cz cx cy cz oldFirst oldCount) (added + 1)
+  else floorCorners margin floor i px py pz qw qx qy qz oldFirst oldCount (k + 1) s added
+
 /-- Contacts of cube i with the floor plane y = 0: its corners below the margin, at most four. Scalar locals only, so the
     corner loop allocates nothing; the rotation keeps `rotate`'s order of operations. -/
 def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
@@ -333,21 +352,7 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let key := floor * (w.count + 1) + i
   let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
   let first := contacts0
-  let mut s := s0
-  let mut added := 0
-  for k in [0:8] do
-    let vx := cornerAxis (k % 2 != 0)
-    let vy := cornerAxis ((k / 2) % 2 != 0)
-    let vz := cornerAxis (k / 4 != 0)
-    let tx := (qy * vz - qz * vy) * F_2_0
-    let ty := (qz * vx - qx * vz) * F_2_0
-    let tz := (qx * vy - qy * vx) * F_2_0
-    let cx := px + ((vx + tx * qw) + (qy * tz - qz * ty))
-    let cy := py + ((vy + ty * qw) + (qz * tx - qx * tz))
-    let cz := pz + ((vz + tz * qw) + (qx * ty - qy * tx))
-    if cy < w.margin && added < 4 then
-      s := pushRequest s floor i F_0_0 F_1_0 F_0_0 cx F_0_0 cz cx cy cz oldFirst oldCount
-      added := added + 1
+  let (s, added) := floorCorners w.margin floor i px py pz qw qx qy qz oldFirst oldCount 0 s0 0
   let manifolds := if added == 0 then manifolds0 else manifolds0.push (manifoldEntry key first added)
   return { s, manifolds, contacts := contacts0 + added }
 
