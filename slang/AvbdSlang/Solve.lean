@@ -158,7 +158,8 @@ def stamp (jl ja k fr : E) : List SlangStmt :=
   , acc "c00" (comp ja 0 * comp jl 0), acc "c01" (comp ja 0 * comp jl 1), acc "c02" (comp ja 0 * comp jl 2)
   , acc "c10" (comp ja 1 * comp jl 0), acc "c11" (comp ja 1 * comp jl 1), acc "c12" (comp ja 1 * comp jl 2)
   , acc "c20" (comp ja 2 * comp jl 0), acc "c21" (comp ja 2 * comp jl 1), acc "c22" (comp ja 2 * comp jl 2)
-  , set (v "bl") (v "bl" + jl * fr), set (v "ba") (v "ba" + ja * fr) ]
+  , set (v "bl") (call "fma" [jl, call "float3" [fr, fr, fr], v "bl"])
+  , set (v "ba") (call "fma" [ja, call "float3" [fr, fr, fr], v "ba"]) ]
 
 /-- The demo's LDL^T solve of the 6x6 system for -(bl, ba), into xl and xa. -/
 def solve : List SlangStmt :=
