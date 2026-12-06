@@ -81,6 +81,8 @@ structure Q where
 
 -- Cube constants.
 def HALF : Float := 0.1
+/-- The floor body's half thickness: its top lies this far above its centre. -/
+def FLOOR_HALF : Float := 0.1
 def BOUND : Float := 0.17320508075688773 -- HALF * sqrt 3
 def MASS : Float := 4.0 -- 0.2^3 m^3 at density 500
 def MOMENT : Float := 0.02666666666666667 -- MASS * (0.2^2 + 0.2^2) / 12, the same about every axis
@@ -100,15 +102,22 @@ def MARGIN : Float := 0.002
 def STICK_THRESHOLD : Float := 0.00001
 
 -- Body record: p 0..2, q 3..6 (w x y z), v 7..9, w 10..12, initial p 13..15, initial q 16..19,
--- inertial p 20..22, inertial q 23..26, previous v 27..29, mass 30, moment 31. The floor is the static body
--- (mass 0) after the cubes.
-def BS : Nat := 32
+-- inertial p 20..22, inertial q 23..26, previous v 27..29, mass 30, moment 31, cell 32..34. The floor is the
+-- static body (mass 0) after the cubes. Positions are local to the body's cell (integer metres): absolute is cell +
+-- local, exact over the wire's Int64-micrometre range, and pairs use (cell b - cell a) + (local b - local a).
+-- guest/cube_layout.h holds the same layout for the hosts.
+def BS : Nat := 35
+def CELL : Nat := 32
 -- Contact record: a 0, b 1, basis rows n 2..4 (from b to a), t1 5..7, t2 8..10, rA 11..13 and rB 14..16 in
 -- body space, C0 17..19, penalty 20..22, lambda 23..25, stick 26, friction 27.
 def CS : Nat := 46
 
 @[inline] def rd3 (s : FloatArray) (o : Nat) : V3 := ⟨s.get! o, s.get! (o + 1), s.get! (o + 2)⟩
 @[inline] def wr3 (s : FloatArray) (o : Nat) (v : V3) : FloatArray := ((s.set! o v.x).set! (o + 1) v.y).set! (o + 2) v.z
+/-- Body b's position less body a's, through their cells. -/
+@[inline] def cellDelta (s : FloatArray) (a b : Nat) (axis : Nat) : Float :=
+  (s.get! (b * BS + CELL + axis) - s.get! (a * BS + CELL + axis)) + (s.get! (b * BS + axis) - s.get! (a * BS + axis))
+
 @[inline] def rdQ (s : FloatArray) (o : Nat) : Q := ⟨s.get! o, s.get! (o + 1), s.get! (o + 2), s.get! (o + 3)⟩
 @[inline] def wrQ (s : FloatArray) (o : Nat) (q : Q) : FloatArray :=
   (((s.set! o q.w).set! (o + 1) q.x).set! (o + 2) q.y).set! (o + 3) q.z
@@ -192,7 +201,7 @@ structure World where
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
-def pushBody (s : FloatArray) (p : V3) (q : Q) (mass moment : Float) : FloatArray := Id.run do
+def pushBody (s : FloatArray) (cell p : V3) (q : Q) (mass moment : Float) : FloatArray := Id.run do
   let mut s := push3 s p
   s := pushQ s q
   s := push3 (push3 s V3.zero) V3.zero
@@ -201,7 +210,7 @@ def pushBody (s : FloatArray) (p : V3) (q : Q) (mass moment : Float) : FloatArra
   s := push3 s p
   s := pushQ s q
   s := push3 s V3.zero
-  return (s.push mass).push moment
+  return push3 ((s.push mass).push moment) cell
 
 def SPLITMIX_GAMMA : UInt64 := 0x9E3779B97F4A7C15
 def SPLITMIX_M1 : UInt64 := 0xBF58476D1CE4E5B9
@@ -239,14 +248,19 @@ def harnessPosition (i count layout : Nat) : V3 :=
 
 /-- Defects the harness plants to check that its lanes catch them: 1 no solver iterations, 2 a 3 cm margin,
     3 gravity upward. -/
-def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : Bool := true) : World := Id.run do
+def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : Bool := true)
+    (originUm : Int × Int × Int := (0, 0, 0)) : World := Id.run do
+  -- The origin's whole metres become every body's cell, the rest its local part.
+  let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
+  let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
+    (originUm.2.2.fmod 1000000).toFloat * F_MICROMETRE⟩
   let count := max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
     let base := if layout == 5 || layout == 6 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
-    s := pushBody s (base + d) q MASS MOMENT
-  s := pushBody s ⟨F_0_0, -F_0_1, F_0_0⟩ ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
+    s := pushBody s cell (origin + (base + d)) q MASS MOMENT
+  s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
   let iterations := if defect == 1 then 0 else ITERATIONS
   let margin := if defect == 2 then F_0_03 else MARGIN
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
@@ -265,12 +279,15 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 @[extern "cube_build_contacts"] opaque buildContacts (s : @& FloatArray) (old oldFloor oldManifolds : @& ByteArray)
   (pairs : @& Array Nat) (count oldContacts : USize) (params : @& FloatArray) : ByteArray × ByteArray × ByteArray
 
+/-- Carries each body's whole metres past 1024 m into its cell (guest/cube_layout.h). -/
+@[extern "cube_carry_cells"] opaque carryCells (s : FloatArray) (bodies : USize) : FloatArray
+
 /-- The records as doubles after the body state, for the oracle, and back. -/
 @[extern "cube_append_records"] opaque appendRecords (s : FloatArray) (records : @& ByteArray) : FloatArray
 @[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
 def contactParams (margin penaltyMin : Float) : FloatArray :=
-  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF]⟩
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF]⟩
 
 structure Gen where
   /-- Candidate cube pairs for the contact kernel, packed a * 65536 + b with a < b. -/
@@ -490,8 +507,8 @@ def endStep (s : FloatArray) (i : Nat) : FloatArray :=
 
 /-- Insertion step: shifts the entries above slot j whose x exceeds the key's right, then places the key. A recursive
     function rather than a `while`, which would box its captured locals every pass. -/
-partial def insertAt (s : FloatArray) (key : Nat) (x : Float) (order : Array Nat) (j : Nat) : Array Nat :=
-  if j > 0 && s.get! (order[j - 1]! * BS) > x then insertAt s key x (order.set! j order[j - 1]!) (j - 1)
+partial def insertAt (s : FloatArray) (key : Nat) (order : Array Nat) (j : Nat) : Array Nat :=
+  if j > 0 && cellDelta s key order[j - 1]! 0 > F_0_0 then insertAt s key (order.set! j order[j - 1]!) (j - 1)
   else order.set! j key
 
 /-- Insertion sort of the cube order by x; nearly sorted from the last step, so close to linear. -/
@@ -499,7 +516,7 @@ def sortOrder (s : FloatArray) (order : Array Nat) : Array Nat := Id.run do
   let mut order := order
   for i in [1:order.size] do
     let key := order[i]!
-    order := insertAt s key (s.get! (key * BS)) order i
+    order := insertAt s key order i
   return order
 
 partial def unionFind (parent : Array Nat) (i : Nat) : Nat :=
@@ -526,13 +543,10 @@ partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : 
     : Gen :=
   if ib >= count then g else
   let b := order[ib]!
-  let oa := a * BS
-  let ob := b * BS
-  let xa := w.s.get! oa
-  if !(w.s.get! ob - xa < window) then g else
-  let dx := w.s.get! ob - xa
-  let dy := w.s.get! (ob + 1) - w.s.get! (oa + 1)
-  let dz := w.s.get! (ob + 2) - w.s.get! (oa + 2)
+  let dx := cellDelta w.s a b 0
+  if !(dx < window) then g else
+  let dy := cellDelta w.s a b 1
+  let dz := cellDelta w.s a b 2
   let g := if dx.abs < ISLAND_REACH && dy.abs < ISLAND_REACH && dz.abs < ISLAND_REACH then
       ⟨g.pairs, unite g.parent a b⟩
     else g
@@ -592,6 +606,7 @@ def step (w : World) : World := Id.run do
     s := forRange (dual w.beta bodyEnd) 0 contacts s
     if !movedAQuantum before s count then break
   s := forRange endStep 0 count s
+  s := carryCells s count.toUSize
   let records := recordsOf s bodyEnd.toUSize (contacts * CS).toUSize
   return { w with s := floatPrefix s bodyEnd.toUSize bodyEnd.toUSize, records, floorRanges, contacts, order, manifolds, island, contactsLastStep := contacts }
 
@@ -612,9 +627,9 @@ def HOLD_MAX_ANGULAR_SPEED : Float := 12.0
 def driveHeld (w : World) (i : Nat) : FloatArray :=
   let o := i * BS
   let s := w.s
-  let p := rd3 s o
-  let hp := rd3 w.hand (i * 7)
-  let lin : V3 := (hp - p) * (F_1_0 / DT)
+  -- The hand is absolute (the wire's); its offset from the body goes through the body's cell first.
+  let hp := rd3 w.hand (i * 7) - rd3 s (o + CELL)
+  let lin : V3 := (hp - rd3 s o) * (F_1_0 / DT)
   let speed := (lin.dot lin).sqrt
   let lin : V3 := if speed > HOLD_MAX_SPEED then lin * (HOLD_MAX_SPEED / speed) else lin
   let q := rdQ s (o + 3)
@@ -710,4 +725,16 @@ def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
   b := emitBodies b w.s w.count.toUSize BS.toUSize flags
   return b
 
+end Cube
+
+namespace Cube
+/-- Body i's position less an origin given in micrometres, for the translation gate. -/
+def relativePosition (s : FloatArray) (i : Nat) (originUm : Int × Int × Int) : V3 :=
+  let o := i * BS
+  let axis (k : Nat) (um : Int) : Float :=
+    ((s.get! (o + CELL + k) - (um.fdiv 1000000).toFloat) + s.get! (o + k)) - (um.fmod 1000000).toFloat * F_MICROMETRE
+  ⟨axis 0 originUm.1, axis 1 originUm.2.1, axis 2 originUm.2.2⟩
+
+/-- Body i's absolute position, cell plus local (rounded to a double). -/
+def position (s : FloatArray) (i : Nat) : V3 := rd3 s (i * BS + CELL) + rd3 s (i * BS)
 end Cube

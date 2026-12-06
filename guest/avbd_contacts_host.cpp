@@ -12,11 +12,14 @@
 #define KernelContext_0 ContactsKernelContext_0
 #include "avbd_contacts.cpp"
 #include <lean/lean.h>
+#include "cube_layout.h"
 #include <cstdlib>
 #include <cstring>
 
 namespace {
-constexpr size_t BODY = 32, CONTACT = 46, KREQUEST = 16;
+using cube_layout::BODY;
+using cube_layout::CELL;
+constexpr size_t CONTACT = 46, KREQUEST = 16;
 template <typename T> struct Grow {
 	T *ptr = nullptr;
 	size_t n = 0, cap = 0;
@@ -50,18 +53,20 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		size_t a = packed >> 16, b = packed & 65535;
 		pairIds.ptr[r * 2] = int32_t(a);
 		pairIds.ptr[r * 2 + 1] = int32_t(b);
-		for (int j = 0; j < 3; j++) pairIn.ptr[r * 4 + j] = float(d[b * BODY + j] - d[a * BODY + j]);
+		for (int j = 0; j < 3; j++) pairIn.ptr[r * 4 + j] = float(cube_layout::cellDelta(d + a * BODY, d + b * BODY, j));
 		pairIn.ptr[r * 4 + 3] = 0;
 	}
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
 		for (int j = 0; j < 4; j++) rotation.ptr[i * 4 + j] = float(d[i * BODY + 3 + j]);
-	// Per cube: its position less the floor's (a small difference, so float holds it) and its height.
+	// Per cube: its position less the floor's (a small difference, so float holds it) and its height over the floor's
+	// top, which lies the floor's half thickness (params[9]) above its centre.
 	const double *fl = d + count * BODY;
+	const double floorHalf = lean_float_array_cptr(paramArray)[9];
 	floorIn.resize(count * 4 + 1);
 	for (size_t i = 0; i < count; i++) {
-		for (int j = 0; j < 3; j++) floorIn.ptr[i * 4 + j] = float(d[i * BODY + j] - fl[j]);
-		floorIn.ptr[i * 4 + 3] = float(d[i * BODY + 1]);
+		for (int j = 0; j < 3; j++) floorIn.ptr[i * 4 + j] = float(cube_layout::cellDelta(fl, d + i * BODY, j));
+		floorIn.ptr[i * 4 + 3] = float(cube_layout::cellDelta(fl, d + i * BODY, 1) - floorHalf);
 	}
 	const int32_t *oldF;
 	if (lean_sarray_size(oldFloor) >= count * 2 * sizeof(int32_t)) {
@@ -83,8 +88,7 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	sizes.ptr[3] = 0;
 	const double *p = lean_float_array_cptr(paramArray);
 	params.resize(10);
-	for (int j = 0; j < 9; j++) params.ptr[j] = float(p[j]);
-	params.ptr[9] = float(-fl[1]);
+	for (int j = 0; j < 10; j++) params.ptr[j] = float(p[j]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
 		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
@@ -135,11 +139,20 @@ extern "C" uint64_t cube_digest(b_lean_obj_arg state, size_t count, size_t strid
 	const double *d = lean_float_array_cptr(state);
 	uint64_t hash = 0x9e3779b97f4a7c15ull;
 	for (size_t i = 0; i < count; i++)
+	{
 		for (size_t k = 0; k < 13; k++) {
 			uint64_t bits;
 			memcpy(&bits, d + i * stride + k, 8);
 			hash = cube_mix(hash, bits);
 		}
+		// The cell, only when it is not the origin's, so scenes near the origin keep their digests.
+		for (size_t k = 0; k < 3; k++)
+			if (d[i * stride + CELL + k] != 0) {
+				uint64_t bits;
+				memcpy(&bits, d + i * stride + CELL + k, 8);
+				hash = cube_mix(hash, bits ^ (k + 1));
+			}
+	}
 	return hash;
 }
 
@@ -155,7 +168,7 @@ extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg stat
 		const double *b = d + i * stride;
 		double w = b[3], x = b[4], y = b[5], z = b[6];
 		double inv = 1.0 / sqrt(w * w + x * x + y * y + z * z);
-		double rec[7] = {b[0], b[1], b[2], w * inv, x * inv, y * inv, z * inv};
+		double rec[7] = {b[CELL] + b[0], b[CELL + 1] + b[1], b[CELL + 2] + b[2], w * inv, x * inv, y * inv, z * inv};
 		uint32_t tail[2] = {uint32_t(i + 1), lean_unbox_uint32(lean_array_get_core(flags, i))};
 		memcpy(t + n + 64 * i, rec, 56);
 		memcpy(t + n + 64 * i + 56, tail, 8);
@@ -181,4 +194,12 @@ extern "C" lean_obj_res cube_records_of(b_lean_obj_arg state, size_t start, size
 	const double *d = lean_float_array_cptr(state) + start;
 	for (size_t i = 0; i < n; i++) f[i] = float(d[i]);
 	return r;
+}
+
+// Carries each body's whole metres past cube_layout::CARRY into its cell (reset and the Lean oracle's step).
+extern "C" lean_obj_res cube_carry_cells(lean_obj_arg state, size_t bodies) {
+	lean_object *s = lean_is_exclusive(state) ? state : lean_copy_float_array(state);
+	double *d = lean_float_array_cptr(s);
+	for (size_t i = 0; i < bodies; i++) cube_layout::carry(d + i * BODY);
+	return s;
 }

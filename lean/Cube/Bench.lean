@@ -35,8 +35,8 @@ def main (args : List String) : IO Unit := do
   let mut ok := true
   for i in [0:w.count] do
     let o := i * Cube.BS
-    let p := Cube.rd3 w.s o
-    let p0 := Cube.rd3 start0 o
+    let p := Cube.position w.s i
+    let p0 := Cube.position start0 i
     let v := Cube.rd3 w.s (o + 7)
     let level := restLevel layout w.count i
     let dy := (p.y - (0.1 + 0.2 * level.toFloat)).abs
@@ -46,4 +46,35 @@ def main (args : List String) : IO Unit := do
     worstY := max worstY dy
     worstH := max worstH dh
     speed := max speed sp
+  -- The translation gate (AVBD_ORIGIN_UM = "x,y,z", Int64 micrometres like the wire): the same scene stepped at
+  -- that absolute origin must match this run, relative to its origin, within a micrometre.
+  let mut deviation := -1.0
+  if let some spec ← IO.getEnv "AVBD_ORIGIN_UM" then
+    let parts := (spec.splitOn ",").map (fun t => t.trim.toInt!)
+    let originUm := (parts[0]!, parts[1]!, parts[2]!)
+    -- AVBD_LOCAL=1 puts the origin in every body's local part (cells stay 0), so the first steps carry it.
+    let inLocal ← IO.getEnv "AVBD_LOCAL"
+    let mut wt := if inLocal == some "1" then Cube.reset cubes layout seed defect kernel else Cube.reset cubes layout seed defect kernel originUm
+    if inLocal == some "1" then
+      let shift : Array Float := #[originUm.1.toFloat * 1.0e-6, originUm.2.1.toFloat * 1.0e-6, originUm.2.2.toFloat * 1.0e-6]
+      let mut st := wt.s
+      for i in [0:wt.count + 1] do
+        for slot in [0, 13, 20] do
+          for k in [0:3] do
+            st := st.set! (i * Cube.BS + slot + k) (st.get! (i * Cube.BS + slot + k) + shift[k]!)
+      wt := { wt with s := st }
+    -- AVBD_NUDGE=e moves cube 0 by 10^-e m, to measure how far the scene amplifies a last-bit difference.
+    if let some e ← IO.getEnv "AVBD_NUDGE" then
+      wt := { wt with s := wt.s.set! 0 (wt.s.get! 0 + Float.pow 10.0 (-(e.toNat!.toFloat))) }
+    wt := match args[6]? with
+      | some n => if defect == 1 then wt else { wt with iterations := n.toNat! }
+      | none => wt
+    for _ in [0:ticks] do
+      wt := Cube.step wt
+    deviation := 0.0
+    for i in [0:w.count] do
+      let rel := Cube.relativePosition wt.s i originUm
+      let e := rel - Cube.relativePosition w.s i (0, 0, 0)
+      deviation := max deviation (max e.x.abs (max e.y.abs e.z.abs))
+  IO.println s!"\{\"deviation_um\":{deviation * 1.0e6}}"
   IO.println s!"\{\"engine\":\"lean-avbd\",\"cubes\":{w.count},\"layout\":{layout},\"seed\":{seed},\"defect\":{defect},\"ticks\":{ticks},\"ms_mean\":{(stop - start).toFloat / 1.0e6 / ticks.toFloat},\"contacts\":{w.contactsLastStep},\"worst_dy\":{worstY},\"worst_dh\":{worstH},\"speed_max\":{speed},\"pass\":{ok},\"digest\":\"{(Cube.digest w).toNat}\"}"

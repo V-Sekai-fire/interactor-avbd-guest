@@ -6,11 +6,13 @@
 #define SLANG_BOUND_CHECK(index, count)
 #include "avbd_solve.cpp"
 #include <lean/lean.h>
+#include "cube_layout.h"
 #include <cmath>
 #include <cstdlib>
 
 namespace {
-constexpr size_t BODY = 32, CONTACT = 46, KBODY = 32;
+using cube_layout::BODY;
+constexpr size_t CONTACT = 46, KBODY = 32;
 /// A buffer that only grows, so steady ticks allocate nothing.
 template <typename T> struct Grow {
 	T *ptr = nullptr;
@@ -72,6 +74,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		for (int j = 0; j < 3; j++) b[j] = b[j] + double(k[j]);
 		for (int j = 0; j < 4; j++) b[3 + j] = double(k[3 + j]);
 		for (int j = 0; j < 6; j++) b[7 + j] = double(k[24 + j]);
+		cube_layout::carry(b);
 	}
 	lean_object *pair = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(pair, 0, s);
