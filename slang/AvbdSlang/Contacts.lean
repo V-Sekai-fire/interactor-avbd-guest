@@ -95,7 +95,9 @@ def manifoldBuckets : List SlangStmt :=
     frame, so only differences enter float. -/
 def pairPass : List SlangStmt :=
   let half := v "half"
-  let margin := pv 0
+  -- The detection margin: the slop plus the pair's speculative reach (pairIn.w, the host's predictive sweep), so a
+  -- closing pair has its contacts, at zero force, before it meets.
+  let margin := v "dm"
   let faceAxis (pre : String) (i : Nat) (other : String) (bias : E) (base : Nat) : SlangStmt :=
     .ifThen (gt (call "abs" [dot (v "d") (v s!"{pre}{i}")] - half - half * absDots (v s!"{pre}{i}") other) (v "faceSep" + bias))
       [ set (v "faceSep") (call "abs" [dot (v "d") (v s!"{pre}{i}")] - half - half * absDots (v s!"{pre}{i}") other)
@@ -198,6 +200,7 @@ def pairPass : List SlangStmt :=
       [ let1 U "a" (call "int" [.index (v "pairIds") (v "pi" * u 2)])
       , let1 U "b" (call "int" [.index (v "pairIds") (v "pi" * u 2 + u 1)])
       , let1 F3 "d" (mem (.index (v "pairIn") (v "pi")) "xyz")
+      , let1 F "dm" (pv 0 + mem (.index (v "pairIn") (v "pi")) "w")
       , let1 F4 "qa" (.index (v "rotation") (v "a"))
       , let1 F4 "qb" (.index (v "rotation") (v "b")) ]
       ++ (List.range 3).map (fun k => let1 F3 s!"ax{k}" (call "rotate" [v "qa", unitAxis k]))
@@ -244,14 +247,15 @@ def floorPass : List SlangStmt :=
       , let1 F4 "qc" (.index (v "rotation") (v "i"))
       , let1 U "first" (v "nreq")
       , let1 U "added" (u 0)
-      , .ifThen (lt (mem (v "fin") "w" - pv 7) (pv 0))
+      , let1 F "dm" (pv 0 + .index (v "speculate") (v "i"))
+      , .ifThen (lt (mem (v "fin") "w" - pv 7) (v "dm"))
           ((List.range 4).map (fun k =>
               let corner := call "float3" [axis (u (k % 2)), axis (u (k / 2 % 2)), axis (u (k / 4))]
               let1 F3 s!"o{k}" (call "rotate" [v "qc", corner]))
           -- Corner 7 - k is corner k negated, and so is its rotation, exactly (each step is linear, rounding is odd).
           ++ (List.range 8).map (fun k =>
               let off : E := if k < 4 then v s!"o{k}" else -(v s!"o{7 - k}")
-              .ifThen (andE (lt (mem (v "fin") "w" + mem off "y") (pv 0)) (lt (v "added") (u 4)))
+              .ifThen (andE (lt (mem (v "fin") "w" + mem off "y") (v "dm")) (lt (v "added") (u 4)))
                   ([ let1 F3 "off" off
                    , let1 U "wq" (v "nreq" * u 16)
                    , set (req (v "wq")) (call "float" [v "ncubes"])
@@ -354,7 +358,7 @@ def contactsModule : SlangShaderModule :=
                  bnd 7 "floorIn" (.roBuf F4), bnd 8 "oldFloor" (.roBuf U), bnd 9 "floorOut" (.rwBuf U),
                  bnd 10 "pairIds" (.roBuf U), bnd 11 "pairIn" (.roBuf F4), bnd 12 "oldMan" (.roBuf U),
                  bnd 13 "newMan" (.rwBuf U), bnd 14 "poly" (.rwBuf F),
-                 bnd 15 "manOut" (.rwBuf U), bnd 16 "manCur" (.rwBuf U) ]
+                 bnd 15 "manOut" (.rwBuf U), bnd 16 "manCur" (.rwBuf U), bnd 17 "speculate" (.roBuf F) ]
     functions := [rotateFn "rotate" false, rotateFn "rotateInverse" true, buildFn] }
 
 end AvbdSlang

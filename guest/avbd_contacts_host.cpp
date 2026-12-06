@@ -30,7 +30,29 @@ template <typename T> struct Grow {
 		n = want;
 	}
 };
-Grow<float> request, rotation, params;
+Grow<float> request, rotation, params, speculate;
+
+// Speculative contacts, the predictive BVH's swept bound (netphysd NetphysMerge.h sweptAabb) over one step: a pair's
+// reach grows only by how fast it closes along its separation, plus how far spin can swing either cube's corners.
+// Velocities sit at slots 7 (linear) and 10 (angular).
+double spinReach(const double *b, double bound, double dt) {
+	return std::sqrt(b[10] * b[10] + b[11] * b[11] + b[12] * b[12]) * bound * dt;
+}
+double sweepReach(const double *b, double dt) {
+	return std::sqrt(b[7] * b[7] + b[8] * b[8] + b[9] * b[9]) * dt;
+}
+double pairSpeculation(const double *pa, const double *pb, double dx, double dy, double dz, double bound, double dt) {
+	const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+	double closing = 0;
+	if (len > 1e-9)
+		closing = -((pb[7] - pa[7]) * dx + (pb[8] - pa[8]) * dy + (pb[9] - pa[9]) * dz) / len;
+	return (closing > 0 ? closing * dt : 0) + spinReach(pa, bound, dt) + spinReach(pb, bound, dt);
+}
+// A cube over the floor (below it, -y): its downward speed, its spin, and the predictive BVH's acceleration term
+// a dt^2 / 2 for gravity, which a pair of cubes shares and so cancels.
+double floorSpeculation(const double *b, double bound, double dt, double gravity) {
+	return (b[8] < 0 ? -b[8] * dt : 0) + 0.5 * std::fabs(gravity) * dt * dt + spinReach(b, bound, dt);
+}
 Grow<int32_t> range, sizes, oldFloorEmpty;
 Grow<float> floorIn, pairIn, poly;
 Grow<int32_t> pairIds, newMan, manOut, manCur;
@@ -57,8 +79,13 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		size_t a = packed >> 16, b = packed & 65535;
 		pairIds.ptr[r * 2] = int32_t(a);
 		pairIds.ptr[r * 2 + 1] = int32_t(b);
-		for (int j = 0; j < 3; j++) pairIn.ptr[r * 4 + j] = float(cube_layout::cellDelta(d + a * BODY, d + b * BODY, j));
-		pairIn.ptr[r * 4 + 3] = 0;
+		double delta[3];
+		for (int j = 0; j < 3; j++) {
+			delta[j] = cube_layout::cellDelta(d + a * BODY, d + b * BODY, j);
+			pairIn.ptr[r * 4 + j] = float(delta[j]);
+		}
+		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2],
+			lean_float_array_cptr(paramArray)[7], lean_float_array_cptr(paramArray)[10]));
 	}
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
@@ -95,15 +122,19 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	sizes.ptr[2] = oldValid ? 1 : 0;
 	sizes.ptr[3] = 0;
 	const double *p = lean_float_array_cptr(paramArray);
-	params.resize(10);
-	for (int j = 0; j < 10; j++) params.ptr[j] = float(p[j]);
+	params.resize(12);
+	for (int j = 0; j < 12; j++) params.ptr[j] = float(p[j]);
+	// Each cube's speculative reach over the floor.
+	speculate.resize(count + 1);
+	for (size_t i = 0; i < count; i++) speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]));
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
 		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
 		{const_cast<int32_t *>(oldF), count * 2}, {reinterpret_cast<int32_t *>(lean_sarray_cptr(floors)), count * 2},
 		{pairIds.ptr, pairIds.n}, {reinterpret_cast<Vector<float, 4> *>(pairIn.ptr), npairs + 1},
 		{const_cast<int32_t *>(reinterpret_cast<const int32_t *>(lean_sarray_cptr(oldManifolds))), oldInts},
-		{newMan.ptr, newMan.n}, {poly.ptr, poly.n}, {manOut.ptr, manOut.n}, {manCur.ptr, manCur.n}};
+		{newMan.ptr, newMan.n}, {poly.ptr, poly.n}, {manOut.ptr, manOut.n}, {manCur.ptr, manCur.n},
+		{speculate.ptr, speculate.n}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	contacts_main_0(&v, nullptr, &g);
@@ -207,6 +238,7 @@ extern "C" lean_obj_res cube_carry_cells(lean_obj_arg state, size_t bodies) {
 
 namespace {
 Grow<int64_t> gridCell;
+Grow<double> gridExtra;
 Grow<int32_t> gridBucket, gridCursor, gridBodies, gridParent, pairA, pairB, pairTmpA, pairTmpB, pairCount;
 
 int32_t findRoot(int32_t i) {
@@ -237,7 +269,8 @@ size_t cellBucket(const int64_t *c) {
 // wire range. Returns the
 // candidate contact pairs (packed a * 65536 + b, a < b, in (a, b) order) and each cube's
 // island representative.
-extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, double reach, double islandReach) {
+extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, double reach, double islandReach, double bound,
+		double dt) {
 	const double *d = lean_float_array_cptr(state);
 	size_t buckets = 16;
 	while (buckets < count * 2 && buckets < (size_t(1) << 30)) buckets *= 2;
@@ -246,7 +279,11 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	gridCursor.resize(buckets + 1);
 	gridBodies.resize(count + 1);
 	gridParent.resize(count + 1);
+	gridExtra.resize(count + 1);
+	double maxExtra = 0;
 	for (size_t i = 0; i < count; i++) {
+		gridExtra.ptr[i] = sweepReach(d + i * BODY, dt) + spinReach(d + i * BODY, bound, dt);
+		if (gridExtra.ptr[i] > maxExtra) maxExtra = gridExtra.ptr[i];
 		const double *b = d + i * BODY;
 		for (int axis = 0; axis < 3; axis++) {
 			// 128-bit, since a cell at the Int64 limit plus its local part can step past it.
@@ -265,8 +302,12 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	for (size_t k = 0; k < buckets; k++) gridBucket.ptr[k + 1] += gridBucket.ptr[k];
 	for (size_t k = 0; k <= buckets; k++) gridCursor.ptr[k] = gridBucket.ptr[k];
 	for (size_t i = 0; i < count; i++) gridBodies.ptr[gridCursor.ptr[cellBucket(gridCell.ptr + i * 3) & (buckets - 1)]++] = int32_t(i);
-	const double near = reach * reach;
-	const double wide = reach > islandReach ? reach : islandReach;
+	// The ring of cells to scan: wide enough for the fastest pair's reach (1 at rest), at most 8.
+	const double cellSize = double(int64_t(1) << GRID_SHIFT) * 1e-6;
+	int ring = int(std::ceil((reach + 2 * maxExtra) / cellSize));
+	if (ring < 1) ring = 1;
+	if (ring > 8) ring = 8;
+	const int span = 2 * ring + 1, cells = span * span * span, centre = cells / 2;
 	size_t npairs = 0;
 	pairA.resize(count * 8 + 64);
 	pairB.resize(count * 8 + 64);
@@ -274,20 +315,23 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 	for (size_t a = 0; a < count; a++) {
 		const int64_t *ca = gridCell.ptr + a * 3;
 		// Each axis spread once per offset; a cell's Morton bucket is then three ors (morton3D's layout).
-		uint32_t spread[3][3];
+		uint32_t spread[3][17];
 		for (int axis = 0; axis < 3; axis++)
-			for (int o = 0; o < 3; o++) spread[axis][o] = part1by2(uint32_t(ca[axis] + o - 1) & 1023u) << (2 - axis);
-		// The half shell: the body's own cell and the 13 neighbours after it, so each pair of cells meets once.
-		for (int n = 13; n < 27; n++) {
-			const int ox = n % 3, oy = n / 3 % 3, oz = n / 9;
-			const int64_t c[3] = {ca[0] + ox - 1, ca[1] + oy - 1, ca[2] + oz - 1};
+			for (int o = 0; o < span; o++) spread[axis][o] = part1by2(uint32_t(ca[axis] + o - ring) & 1023u) << (2 - axis);
+		// The half shell: the body's own cell and the neighbours after it, so each pair of cells meets once.
+		for (int n = centre; n < cells; n++) {
+			const int ox = n % span, oy = n / span % span, oz = n / (span * span);
+			const int64_t c[3] = {ca[0] + ox - ring, ca[1] + oy - ring, ca[2] + oz - ring};
 			const size_t k = (spread[0][ox] | spread[1][oy] | spread[2][oz]) & (buckets - 1);
 			for (int32_t e = gridBucket.ptr[k]; e < gridBucket.ptr[k + 1]; e++) {
 				size_t b = size_t(gridBodies.ptr[e]);
 				const int64_t *cb = gridCell.ptr + b * 3;
-				if ((n == 13 && b <= a) || cb[0] != c[0] || cb[1] != c[1] || cb[2] != c[2]) continue;
+				if ((n == centre && b <= a) || cb[0] != c[0] || cb[1] != c[1] || cb[2] != c[2]) continue;
 				const size_t lo = a < b ? a : b, hi = a < b ? b : a;
 				const double *pa = d + lo * BODY, *pb = d + hi * BODY;
+				// The widest this pair's reach can be (both bodies' full sweeps); the closing speed decides below.
+				const double reachBound = reach + gridExtra.ptr[a] + gridExtra.ptr[b];
+				const double wide = reachBound > islandReach ? reachBound : islandReach;
 				// Lazily, axis by axis: most candidates of a dense pile lie outside both reaches.
 				const double dx = cube_layout::cellDelta(pa, pb, 0);
 				if (!(std::fabs(dx) < wide)) continue;
@@ -297,7 +341,9 @@ extern "C" lean_obj_res cube_broadphase(b_lean_obj_arg state, size_t count, doub
 				if (std::fabs(dz) > wide) continue;
 				if (std::fabs(dx) < islandReach && std::fabs(dy) < islandReach && std::fabs(dz) < islandReach)
 					unite(int32_t(lo), int32_t(hi));
-				if (std::fabs(dx) < reach && dx * dx + dy * dy + dz * dz <= near) {
+				const double pairReach = reach + pairSpeculation(pa, pb, dx, dy, dz, bound, dt);
+				if (std::fabs(dx) < pairReach && dx * dx + dy * dy + dz * dz <= pairReach * pairReach) {
+					unite(int32_t(lo), int32_t(hi));
 					if (npairs == pairA.n) {
 						pairA.resize(npairs * 2 + 64);
 						pairB.resize(npairs * 2 + 64);

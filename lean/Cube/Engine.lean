@@ -263,6 +263,15 @@ def CHAIR_PERSON : Array (Int × Nat × Int) := Id.run do
   out := out.push (0, 7, 1)
   return out
 
+/-- Cube i of a side^3 block (side the cube root of count), 2 cm vertical gaps. -/
+def blockPosition (i count : Nat) : V3 :=
+  let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
+  let x := i % side
+  let z := (i / side) % side
+  let y := i / (side * side)
+  ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_201, F_0_12 + y.toFloat * F_0_22,
+   (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_201⟩
+
 /-- Layouts 5 (a tower), 6 (a cube block) and 7 (CHAIR_PERSON) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
   if layout == 7 then
@@ -271,13 +280,7 @@ def harnessPosition (i count layout : Nat) : V3 :=
     -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
     ⟨Float.ofInt x * F_0_5 * F_0_21, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_21⟩
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
-  else
-    let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
-    let x := i % side
-    let z := (i / side) % side
-    let y := i / (side * side)
-    ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_201, F_0_12 + y.toFloat * F_0_22,
-     (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_201⟩
+  else blockPosition i count
 
 /-- Defects the harness plants to check that its lanes catch them: 1 no solver iterations, 2 a 3 cm margin,
     3 gravity upward. -/
@@ -319,8 +322,8 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 @[extern "cube_append_records"] opaque appendRecords (s : FloatArray) (records : @& ByteArray) : FloatArray
 @[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
-def contactParams (margin penaltyMin : Float) : FloatArray :=
-  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF]⟩
+def contactParams (margin penaltyMin gravity : Float) : FloatArray :=
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF, DT, gravity]⟩
 
 /-! ## Solver -/
 
@@ -537,7 +540,7 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 /-- The broadphase (guest/avbd_contacts_host.cpp): half-metre grid cells by counting sort, each body against its 27
     neighbouring cells. Returns the candidate contact pairs (a * 65536 + b, a < b) within reach and bounding spheres,
     and each cube's island representative (its smallest body) over the ISLAND_REACH boxes. -/
-@[extern "cube_broadphase"] opaque broadphase (s : @& FloatArray) (count : USize) (reach islandReach : Float)
+@[extern "cube_broadphase"] opaque broadphase (s : @& FloatArray) (count : USize) (reach islandReach bound dt : Float)
   : Array Nat × Array Nat
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
@@ -551,9 +554,9 @@ def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
   let ns := floatPrefix w.s bodyEnd.toUSize bodyEnd.toUSize
-  let (pairs, island) := broadphase ns count.toUSize (F_2_0 * BOUND + w.margin) ISLAND_REACH
+  let (pairs, island) := broadphase ns count.toUSize (F_2_0 * BOUND + w.margin) ISLAND_REACH BOUND DT
   let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
-    w.contacts.toUSize (contactParams w.margin w.penaltyMin)
+    w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
