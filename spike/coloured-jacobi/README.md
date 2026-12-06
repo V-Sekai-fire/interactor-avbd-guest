@@ -45,3 +45,24 @@ not processes across machines. Across machines the unit stays the island.
 Not measured yet: real barrier round trips (lab processes, Fly), and the speedup of the solve alone. The
 solve is about 16% of a pile tick; the Lean narrowphase and allocation are about 50%, and those parallelise
 per pair without colouring.
+
+## Mode 3: colour the blocks, not the bodies (same machine and across machines)
+Each of the K contiguous index blocks is one process. Inside a block the bodies are solved in index order, as
+in the sequential solve. Blocks are coloured greedily, in block order, over the pair contacts between them, and
+every block of one colour runs at the same time. This is exactly a sequential Gauss-Seidel over a permuted body
+order, so it is deterministic for a given K, and K = 1 and K = 2 reproduce the sequential digest.
+
+Measured (`blksweep.txt`; the colour count is the worst over 8 seeds):
+
+| K | Iterations | All 6 levels | Defects | Block colours | Barriers per tick |
+|---|---|---|---|---|---|
+| 2 | 3 | 8/8 | 18/18 | 2 | 6 |
+| 4 | 3 | 8/8 | 18/18 | 3 | 9 |
+| 8 | 3 | the 8-tower 4/8 | 18/18 | 5 | — |
+| 8 | 4 | 8/8 | 18/18 | 5 | 20 |
+| 16 | 4 | 8/8 | 18/18 | 8 | 32 |
+
+- One barrier is one exchange of the moved boundary poses between blocks of adjacent colours.
+- At 0.5–1 ms per barrier between machines, K ≤ 4 costs 3–9 ms per tick, inside the 15.6 ms network tick.
+- On one machine (about 10–50 µs per barrier), any K fits.
+- Contiguous index blocks colour badly at large K. A layer or slab partition should stay at 2 colours.

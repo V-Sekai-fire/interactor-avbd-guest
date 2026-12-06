@@ -318,6 +318,7 @@ def pass2Entries : List String :=
   ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
 
 def blockOf (i : E) : E := (i * v "nk") / v "nb"
+def blockColour (b : E) : E := call "int" [.index (v "colour") (v "nb" + u 2 + b)]
 def colourOf (i : E) : E := call "int" [.index (v "colour") i]
 
 /-- Pass 1 over body i's list entries lo..hi: each contact's force, its stiffness and signed force to the scratch `kf`
@@ -336,7 +337,10 @@ def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
     , .ifThen (if floor then gt (v "it") (u 0) else
         orE (andE (eq (v "mode") (u 1)) (.bin "!=" (blockOf (v "other")) (blockOf (v "i"))))
           (andE (gt (v "it") (u 0))
-            (sel (eq (v "mode") (u 2)) (gt (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i")))))
+            (sel (ge (v "mode") (u 2))
+              (orE (gt (colourOf (v "other")) (colourOf (v "i")))
+                (andE (eq (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i"))))
+              (gt (v "other") (v "i")))))
         [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
     ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
     ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
@@ -459,6 +463,24 @@ def colouring : List SlangStmt :=
           , .whileLoop (eq (.bin "&" (.bin ">>" (v "mask") (v "cc")) (u 1)) (u 1)) [set (v "cc") (v "cc" + u 1)]
           , set (.index (v "colour") (v "i")) (v "cc")
           , set (v "ncol") (call "max" [v "ncol", v "cc" + u 1]) ]
+      , set (.index (v "sizes") (u 6)) (v "ncol") ] []
+  -- Mode 3: colour the K contiguous blocks (one per process) over the pair contacts between them, greedily in
+  -- block order; every body takes its block's colour. Block colours sit after the bodies in the colour buffer.
+  , .ifThen (eq (v "mode") (u 3))
+      [ forI "bk" (u 0) (v "nk")
+          [ let1 U "mask" (u 0)
+          , forI "ci" (u 0) (v "nf0")
+              [ let1 U "ba" (blockOf (call "int" [contact (v "ci" * u 46)]))
+              , let1 U "bb" (blockOf (call "int" [contact (v "ci" * u 46 + u 1)]))
+              , .ifThen (andE (eq (v "ba") (v "bk")) (lt (v "bb") (v "bk")))
+                  [set (v "mask") (.bin "|" (v "mask") (.bin "<<" (u 1) (blockColour (v "bb"))))] []
+              , .ifThen (andE (eq (v "bb") (v "bk")) (lt (v "ba") (v "bk")))
+                  [set (v "mask") (.bin "|" (v "mask") (.bin "<<" (u 1) (blockColour (v "ba"))))] [] ]
+          , let1 U "cc" (u 0)
+          , .whileLoop (eq (.bin "&" (.bin ">>" (v "mask") (v "cc")) (u 1)) (u 1)) [set (v "cc") (v "cc" + u 1)]
+          , set (.index (v "colour") (v "nb" + u 2 + v "bk")) (v "cc")
+          , set (v "ncol") (call "max" [v "ncol", v "cc" + u 1]) ]
+      , forI "i" (u 0) (v "nb") [set (.index (v "colour") (v "i")) (blockColour (blockOf (v "i")))]
       , set (.index (v "sizes") (u 6)) (v "ncol") ] [] ]
 
 /-- Spike: block-Jacobi's first exchange, every pair contact's cv at the step's first guess. -/
@@ -491,7 +513,7 @@ def mainFn : SlangFunctionDecl :=
       , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
           , forI "col" (u 0) (v "ncol") [forI "i" (u 0) (v "nb")
-              [.ifThen (orE (.bin "!=" (v "mode") (u 2)) (eq (colourOf (v "i")) (v "col"))) primal []]]
+              [.ifThen (orE (lt (v "mode") (u 2)) (eq (colourOf (v "i")) (v "col"))) primal []]]
           , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
           , set (v "it") (v "it" + u 1) ]
       , forI "i" (u 0) (v "nb") endStep

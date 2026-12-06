@@ -30,7 +30,7 @@ Grow<int32_t> offsets, list, sizes, cursor, colour;
 // Spike: AVBD_MODE 1 block-Jacobi over AVBD_K blocks, 2 coloured Gauss-Seidel; the largest colour count is printed at exit.
 int spikeMode = -1, spikeK = 1, spikeColours = 0;
 int envInt(const char *s, int d) { if (!s) return d; int v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'); return v; }
-void spikeReport() { if (spikeMode == 2) fprintf(stderr, "colours_max %d\n", spikeColours); }
+void spikeReport() { if (spikeMode >= 2) fprintf(stderr, "colours_max %d\n", spikeColours); }
 }
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
@@ -66,7 +66,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	sizes.resize(8);
 	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts); sizes[2] = int32_t(iterations); sizes[3] = 0;
 	sizes[4] = spikeMode; sizes[5] = spikeK; sizes[6] = 0;
-	colour.resize(count + 2);
+	colour.resize(count + 2 + 64);
 	params.resize(8);
 	params[0] = float(p[1]); params[1] = float(p[2]); params[2] = float(p[3]); params[3] = float(p[4]);
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
