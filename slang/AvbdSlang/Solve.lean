@@ -110,18 +110,19 @@ def evaluateCv : List SlangStmt :=
   let co := v "co"
   let rowA (j : E) (ja : String) (c0 : E) : E := c0 * (f 1.0 - pv 0) + dot j (v "dla") + dot (v ja) (v "daa")
   let row (j : E) (ja jb : String) (c0 : E) : E := rowA j ja c0 - dot j (v "dlb") - dot (v jb) (v "dab")
-  [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
-  , let1 F3 "dla" (ld3 body (v "oa"))
-  , let1 F3 "daa" (ld3 body (v "oa" + u 20))
+  let rowB (j : E) (jb : String) (c0 : E) : E := c0 * (f 1.0 - pv 0) - dot j (v "dlb") - dot (v jb) (v "dab")
+  [ let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
+  , let1 F3 "dlb" (ld3 body (v "ob"))
+  , let1 F3 "dab" (ld3 body (v "ob" + u 20))
   , let1 F3 "c0" (ld3 contact (co + u 17))
-  -- B on the floor (the last body, static, its deltas zero) adds nothing; skip its terms and loads.
-  , .ifThen (eq (v "ob") (v "nb" * u 32))
+  -- A on the floor (the floor pass puts it first; static, its deltas zero) adds nothing: skip its terms and loads.
+  , .ifThen (eq (v "oa") (v "nb" * u 32))
       [ set (v "cv") (call "float3"
-          [ rowA (v "cn") "ja0" (mem (v "c0") "x"), rowA (v "ct1") "ja1" (mem (v "c0") "y")
-          , rowA (v "ct2") "ja2" (mem (v "c0") "z") ]) ]
-      [ let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
-      , let1 F3 "dlb" (ld3 body (v "ob"))
-      , let1 F3 "dab" (ld3 body (v "ob" + u 20))
+          [ rowB (v "cn") "jb0" (mem (v "c0") "x"), rowB (v "ct1") "jb1" (mem (v "c0") "y")
+          , rowB (v "ct2") "jb2" (mem (v "c0") "z") ]) ]
+      [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
+      , let1 F3 "dla" (ld3 body (v "oa"))
+      , let1 F3 "daa" (ld3 body (v "oa" + u 20))
       , set (v "cv") (call "float3"
           [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
           , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
