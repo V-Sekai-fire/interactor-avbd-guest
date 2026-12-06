@@ -792,7 +792,10 @@ partial def sweep (w : World) (order : Array Nat) (count : Nat) (reach window : 
       let ⟨gs, gm, gc, gp⟩ := g
       ⟨gs, gm, gc, unite gp a b⟩
     else g
-  let g := if dx.abs < reach then (if a < b then cubeContacts w g a b else cubeContacts w g b a) else g
+  -- cubeContacts' bounding-sphere rejection, here so a far pair costs no call (the swapped difference only flips
+  -- sign, so the squares are the same).
+  let near := dx * dx + dy * dy + dz * dz <= (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin)
+  let g := if dx.abs < reach && near then (if a < b then cubeContacts w g a b else cubeContacts w g b a) else g
   sweep w order count reach window a (ib + 1) g
 
 def step (w : World) : World := Id.run do
