@@ -221,13 +221,19 @@ def stampEntries (names : List String) (grad : Option String) : List SlangStmt :
     let q := digit (n.get ⟨2⟩)
     -- The block letter picks the rows: l linear by linear, a angular by angular, c angular by linear.
     let (au, aw) := if n.startsWith "l" then (false, false) else if n.startsWith "a" then (true, true) else (true, false)
+    -- The row scaled by its stiffness first (kl, ka): one product per row and side, not one per entry.
+    let scaled (ang : Bool) (r : Nat) : E := v s!"{if ang then "ka" else "kl"}{r}"
     set (v n) ((List.range 3).foldl (fun acc r =>
-      call "fma" [comp (v "kk") r, comp (jac au r) p * comp (jac aw r) q, acc]) (v n))
+      call "fma" [comp (scaled au r) p, comp (jac aw r) q, acc]) (v n))
   let gradStmts : List SlangStmt := match grad with
     | some g => [set (v g) ((List.range 3).foldl (fun acc r =>
         call "fma" [jac (g == "ba") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]
     | none => []
-  names.map entry ++ gradStmts
+  let needL := names.any (fun n => n.startsWith "l")
+  let needA := names.any (fun n => n.startsWith "a" || n.startsWith "c")
+  let scale (ang : Bool) : List SlangStmt := (List.range 3).map fun r =>
+    let1 F3 s!"{if ang then "ka" else "kl"}{r}" (jac ang r * comp (v "kk") r)
+  (if needL then scale false else []) ++ (if needA then scale true else []) ++ names.map entry ++ gradStmts
 
 /-- One stamping pass over body i's contacts: entry "xPQ" takes k * u_P * w_Q for each row, with u, w the row's linear
     or angular Jacobian by the block letter x; `grad` also takes the row's Jacobian times its force. -/
