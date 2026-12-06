@@ -10,6 +10,38 @@ All state lives in one FloatArray, updated in place: the body region, then the c
 -/
 namespace Cube
 
+-- Float literals, built once: a literal inside a function is rebuilt by Float.ofScientific on every call.
+def F_0_0 : Float := 0.0
+def F_2000_0 : Float := 2000.0
+def F_5000_0 : Float := 5000.0
+def F_0_101 : Float := 0.101
+def F_0_12 : Float := 0.12
+def F_0_201 : Float := 0.201
+def F_0_03 : Float := 0.03
+def F_0_0005 : Float := 0.0005
+def F_0_01 : Float := 0.01
+def F_0_1 : Float := 0.1
+def F_0_11 : Float := 0.11
+def F_0_175 : Float := 0.175
+def F_0_21 : Float := 0.21
+def F_0_22 : Float := 0.22
+def F_0_24 : Float := 0.24
+def F_0_25 : Float := 0.25
+def F_0_35 : Float := 0.35
+def F_0_4 : Float := 0.4
+def F_0_5 : Float := 0.5
+def F_100_0 : Float := 100.0
+def F_1_0 : Float := 1.0
+def F_1_0e30 : Float := 1.0e30
+def F_1_0em300 : Float := 1.0e-300
+def F_1_0em6 : Float := 1.0e-6
+def F_1_0em9 : Float := 1.0e-9
+def F_200_0 : Float := 200.0
+def F_2_0 : Float := 2.0
+def F_2_5em5 : Float := 2.5e-5
+def F_3_0 : Float := 3.0
+def F_4_0 : Float := 4.0
+
 structure V3 where
   x : Float
   y : Float
@@ -23,7 +55,7 @@ namespace V3
 @[inline] def dot (a b : V3) : Float := a.x * b.x + a.y * b.y + a.z * b.z
 @[inline] def cross (a b : V3) : V3 := ⟨a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x⟩
 @[inline] def neg (a : V3) : V3 := ⟨-a.x, -a.y, -a.z⟩
-@[inline] def zero : V3 := ⟨0, 0, 0⟩
+@[inline] def zero : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
 end V3
 
 instance : Add V3 := ⟨V3.add⟩
@@ -40,16 +72,17 @@ structure Q where
 
 @[inline] def rotate (q : Q) (v : V3) : V3 :=
   let u : V3 := ⟨q.x, q.y, q.z⟩
-  let t := (u.cross v) * 2.0
+  let t := (u.cross v) * F_2_0
   v + t * q.w + u.cross t
 
 @[inline] def rotateInverse (q : Q) (v : V3) : V3 := rotate ⟨q.w, -q.x, -q.y, -q.z⟩ v
 
 @[inline] def axis (q : Q) (k : Nat) : V3 :=
   match k with
-  | 0 => rotate q ⟨1, 0, 0⟩
-  | 1 => rotate q ⟨0, 1, 0⟩
-  | _ => rotate q ⟨0, 0, 1⟩
+  | 0 => rotate q ⟨F_1_0, F_0_0, F_0_0⟩
+  | 1 => rotate q ⟨F_0_0, F_1_0, F_0_0⟩
+  | _ => rotate q ⟨F_0_0, F_0_0, F_1_0⟩
+
 
 -- Cube constants.
 def HALF : Float := 0.1
@@ -77,7 +110,7 @@ def STICK_THRESHOLD : Float := 0.00001
 def BS : Nat := 32
 -- Contact record: a 0, b 1, basis rows n 2..4 (from b to a), t1 5..7, t2 8..10, rA 11..13 and rB 14..16 in
 -- body space, C0 17..19, penalty 20..22, lambda 23..25, stick 26, friction 27.
-def CS : Nat := 28
+def CS : Nat := 46
 
 @[inline] def rd3 (s : FloatArray) (o : Nat) : V3 := ⟨s.get! o, s.get! (o + 1), s.get! (o + 2)⟩
 @[inline] def wr3 (s : FloatArray) (o : Nat) (v : V3) : FloatArray := ((s.set! o v.x).set! (o + 1) v.y).set! (o + 2) v.z
@@ -88,17 +121,17 @@ def CS : Nat := 28
 
 /-- The rotation from b to a as a vector: 2 vec(a conj(b)). -/
 @[inline] def quatDiff (a b : Q) : V3 :=
-  ⟨2.0 * (-a.w * b.x + a.x * b.w - a.y * b.z + a.z * b.y),
-   2.0 * (-a.w * b.y + a.x * b.z + a.y * b.w - a.z * b.x),
-   2.0 * (-a.w * b.z - a.x * b.y + a.y * b.x + a.z * b.w)⟩
+  ⟨F_2_0 * (-a.w * b.x + a.x * b.w - a.y * b.z + a.z * b.y),
+   F_2_0 * (-a.w * b.y + a.x * b.z + a.y * b.w - a.z * b.x),
+   F_2_0 * (-a.w * b.z - a.x * b.y + a.y * b.x + a.z * b.w)⟩
 
 /-- q turned by the small rotation vector v: normalize(q + (v, 0) q / 2). -/
 @[inline] def quatAdd (q : Q) (v : V3) : Q :=
-  let w := q.w - 0.5 * (v.x * q.x + v.y * q.y + v.z * q.z)
-  let x := q.x + 0.5 * (v.x * q.w + v.y * q.z - v.z * q.y)
-  let y := q.y + 0.5 * (v.y * q.w + v.z * q.x - v.x * q.z)
-  let z := q.z + 0.5 * (v.z * q.w + v.x * q.y - v.y * q.x)
-  let inv := 1.0 / (w * w + x * x + y * y + z * z).sqrt
+  let w := q.w - F_0_5 * (v.x * q.x + v.y * q.y + v.z * q.z)
+  let x := q.x + F_0_5 * (v.x * q.w + v.y * q.z - v.z * q.y)
+  let y := q.y + F_0_5 * (v.y * q.w + v.z * q.x - v.x * q.z)
+  let z := q.z + F_0_5 * (v.z * q.w + v.x * q.y - v.y * q.x)
+  let inv := F_1_0 / (w * w + x * x + y * y + z * z).sqrt
   ⟨w * inv, x * inv, y * inv, z * inv⟩
 
 @[specialize] partial def forRange (f : FloatArray → Nat → FloatArray) (i n : Nat) (s : FloatArray) : FloatArray :=
@@ -113,26 +146,26 @@ def startPosition (i count layout : Nat) : V3 :=
     match layout with
     | 3 =>
       let c := 16
-      (((i % c).toFloat - (c / 2).toFloat) * 0.5, ((i / c).toFloat - 4.0) * 0.5, 0.1)
-    | 2 => ((fi - (count.toFloat - 1.0) * 0.5) * 0.4, 0.0, 0.1)
+      (((i % c).toFloat - (c / 2).toFloat) * F_0_5, ((i / c).toFloat - F_4_0) * F_0_5, F_0_1)
+    | 2 => ((fi - (count.toFloat - F_1_0) * F_0_5) * F_0_4, F_0_0, F_0_1)
     | 1 =>
-      if i + 1 == count then (-3.0, 0.0, 0.11)
+      if i + 1 == count then (-F_3_0, F_0_0, F_0_11)
       else
         let c := 12
         let rows := (count + c - 1) / c
-        (((i % c).toFloat - (c / 2).toFloat) * 0.24,
-         (((i / c) % c).toFloat - (rows / 2).toFloat) * 0.24,
-         0.11 + (i / (c * c)).toFloat * 0.22)
+        (((i % c).toFloat - (c / 2).toFloat) * F_0_24,
+         (((i / c) % c).toFloat - (rows / 2).toFloat) * F_0_24,
+         F_0_11 + (i / (c * c)).toFloat * F_0_22)
     | 4 =>
       let c := 32
       let level := i / (c * c)
-      let offset := if level % 2 == 1 then 0.1 else 0.0
-      (((i % c).toFloat - (c / 2).toFloat) * 0.21 + offset,
-       (((i / c) % c).toFloat - (c / 2).toFloat) * 0.21 + offset,
-       0.11 + level.toFloat * 0.21)
+      let offset := if level % 2 == 1 then F_0_1 else F_0_0
+      (((i % c).toFloat - (c / 2).toFloat) * F_0_21 + offset,
+       (((i / c) % c).toFloat - (c / 2).toFloat) * F_0_21 + offset,
+       F_0_11 + level.toFloat * F_0_21)
     | _ =>
       let c := 4
-      (((i % c).toFloat - 2.0) * 0.35 + 0.175, ((i / c).toFloat - 2.0) * 0.35 + 0.175, 0.25)
+      (((i % c).toFloat - F_2_0) * F_0_35 + F_0_175, ((i / c).toFloat - F_2_0) * F_0_35 + F_0_175, F_0_25)
   ⟨x, z, -y⟩
 
 structure World where
@@ -147,40 +180,89 @@ structure World where
   forced : Array Bool
   held : Array Bool
   hand : FloatArray -- per cube: position 3, rotation 4
+  /-- Solver parameters; a frontier-harness reset can plant a defect in them. -/
+  iterations : Nat := ITERATIONS
+  margin : Float := MARGIN
+  gravity : Float := GRAVITY
 
-def pushBody (s : FloatArray) (p : V3) (mass moment : Float) : FloatArray := Id.run do
+@[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
+
+def pushBody (s : FloatArray) (p : V3) (q : Q) (mass moment : Float) : FloatArray := Id.run do
   let mut s := push3 s p
-  s := (((s.push 1.0).push 0.0).push 0.0).push 0.0
+  s := pushQ s q
   s := push3 (push3 s V3.zero) V3.zero
   s := push3 s p
-  s := (((s.push 1.0).push 0.0).push 0.0).push 0.0
+  s := pushQ s q
   s := push3 s p
-  s := (((s.push 1.0).push 0.0).push 0.0).push 0.0
+  s := pushQ s q
   s := push3 s V3.zero
   return (s.push mass).push moment
 
-def reset (count layout : Nat) : World :=
+def SPLITMIX_GAMMA : UInt64 := 0x9E3779B97F4A7C15
+def SPLITMIX_M1 : UInt64 := 0xBF58476D1CE4E5B9
+def SPLITMIX_M2 : UInt64 := 0x94D049BB133111EB
+def F_YAW_UNIT : Float := 0.000017453292519943296 -- one millidegree in radians
+def F_MICROMETRE : Float := 0.000001
+
+/-- splitmix64; the frontier harness's seed jitter, the same integers in every guest. -/
+@[inline] def splitmix (x : UInt64) : UInt64 :=
+  let z := x + SPLITMIX_GAMMA
+  let z := (z ^^^ (z >>> 30)) * SPLITMIX_M1
+  let z := (z ^^^ (z >>> 27)) * SPLITMIX_M2
+  z ^^^ (z >>> 31)
+
+/-- Seed jitter of cube i: x and z within 2 mm, yaw within 5 degrees. Seed 0 is no jitter. -/
+def jitter (seed i : Nat) : V3 × Q :=
+  if seed == 0 then (V3.zero, ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩)
+  else
+    let r := splitmix (seed.toUInt64 * 1000003 + i.toUInt64)
+    let dx := ((r % 4001).toNat.toFloat - F_2000_0) * F_MICROMETRE
+    let dz := (((r >>> 16) % 4001).toNat.toFloat - F_2000_0) * F_MICROMETRE
+    let yaw := (((r >>> 32) % 10001).toNat.toFloat - F_5000_0) * F_YAW_UNIT
+    (⟨dx, F_0_0, dz⟩, ⟨(yaw * F_0_5).cos, F_0_0, (yaw * F_0_5).sin, F_0_0⟩)
+
+/-- Layouts 5 (a tower) and 6 (a cube block) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
+def harnessPosition (i count layout : Nat) : V3 :=
+  if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
+  else
+    let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
+    let x := i % side
+    let z := (i / side) % side
+    let y := i / (side * side)
+    ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_201, F_0_12 + y.toFloat * F_0_22,
+     (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_201⟩
+
+/-- Defects the harness plants to check that its lanes catch them: 1 no solver iterations, 2 a 3 cm margin,
+    3 gravity upward. -/
+def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) : World := Id.run do
   let count := max 1 (min 16384 count)
-  let s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
-  let s := (List.range count).foldl (fun s i => pushBody s (startPosition i count layout) MASS MOMENT) s
-  let s := pushBody s ⟨0, -0.1, 0⟩ 0 0
-  { s, count, contacts := 0, order := Array.range count, manifolds := #[], island := Array.range count,
-    contactsLastStep := 0, forced := Array.replicate count false, held := Array.replicate count false,
-    hand := FloatArray.mk (Array.replicate (count * 7) 0.0) }
+  let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
+  for i in [0:count] do
+    let base := if layout == 5 || layout == 6 then harnessPosition i count layout else startPosition i count layout
+    let (d, q) := jitter seed i
+    s := pushBody s (base + d) q MASS MOMENT
+  s := pushBody s ⟨F_0_0, -F_0_1, F_0_0⟩ ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
+  let iterations := if defect == 1 then 0 else ITERATIONS
+  let margin := if defect == 2 then F_0_03 else MARGIN
+  let gravity := if defect == 3 then -GRAVITY else GRAVITY
+  let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
+    (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
+    iterations margin gravity
+  return world
 
 /-! ## Contacts -/
 
 /-- Giles' orthonormal basis: the normal, then two tangents. -/
 @[inline] def tangents (n : V3) : V3 × V3 :=
-  let t : V3 := if n.x.abs > n.z.abs then ⟨-n.y, n.x, 0⟩ else ⟨0, -n.z, n.y⟩
-  let t := t * (1.0 / (t.dot t).sqrt)
+  let t : V3 := if n.x.abs > n.z.abs then ⟨-n.y, n.x, F_0_0⟩ else ⟨F_0_0, -n.z, n.y⟩
+  let t := t * (F_1_0 / (t.dot t).sqrt)
   (t, n.cross t)
 
 /-- Appends one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b.
     A point of last step's manifold (old contacts at [oldFirst, oldFirst + oldCount)) whose b-space anchor is
     within 5 mm carries over its penalty, lambda and stick, and while it sticks, its anchors (static friction). -/
-def pushContact (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatArray) (a b : Nat) (nab xA xB : V3)
-    : FloatArray := Id.run do
+def pushContact (margin : Float) (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatArray) (a b : Nat)
+    (nab xA xB : V3) : FloatArray := Id.run do
   let oa := a * BS
   let ob := b * BS
   let pa := rd3 s oa
@@ -189,24 +271,26 @@ def pushContact (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatA
   let qb := rdQ s (ob + 3)
   let mut rA := rotateInverse qa (xA - pa)
   let mut rB := rotateInverse qb (xB - pb)
-  let mut penalty : V3 := ⟨0, 0, 0⟩
-  let mut lambda : V3 := ⟨0, 0, 0⟩
-  let mut stick := 0.0
+  let mut penalty : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
+  let mut lambda : V3 := ⟨F_0_0, F_0_0, F_0_0⟩
+  let mut stick := F_0_0
   for k in [0:oldCount] do
     let o := oldBase + (oldFirst + k) * CS
     let d := rd3 old (o + 14) - rB
-    if d.dot d < 2.5e-5 then
+    if d.dot d < F_2_5em5 then
       penalty := rd3 old (o + 20)
       lambda := rd3 old (o + 23)
       stick := old.get! (o + 26)
-      if stick > 0.5 then
+      if stick > F_0_5 then
         rA := rd3 old (o + 11)
         rB := rd3 old (o + 14)
   let n := -nab
   let (t1, t2) := tangents n
   -- Error at the step start, then the warm start of the duals and penalties (Eq. 19).
-  let d := (pa + rotate qa rA) - (pb + rotate qb rB)
-  let c0 : V3 := ⟨n.dot d + MARGIN, t1.dot d, t2.dot d⟩
+  let rAw := rotate qa rA
+  let rBw := rotate qb rB
+  let d := (pa + rAw) - (pb + rBw)
+  let c0 : V3 := ⟨n.dot d + margin, t1.dot d, t2.dot d⟩
   let lambda0 := lambda * (ALPHA * GAMMA)
   let clampPenalty (x : Float) : Float := max PENALTY_MIN (min PENALTY_MAX (x * GAMMA))
   let penalty0 : V3 := ⟨clampPenalty penalty.x, clampPenalty penalty.y, clampPenalty penalty.z⟩
@@ -214,7 +298,10 @@ def pushContact (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatA
   s := push3 (push3 (push3 s n) t1) t2
   s := push3 (push3 s rA) rB
   s := push3 (push3 (push3 s c0) penalty0) lambda0
-  return (s.push stick).push FRICTION
+  s := (s.push stick).push FRICTION
+  -- Angular Jacobian rows, fixed for the step as in the demo: A's at 28, B's at 37.
+  s := push3 (push3 (push3 s (rAw.cross n)) (rAw.cross t1)) (rAw.cross t2)
+  return push3 (push3 (push3 s (rBw.cross n)) (rBw.cross t1)) (rBw.cross t2)
 
 /-- Binary search of last step's manifolds for key; returns (first contact, count) or (0, 0). -/
 partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat × Nat :=
@@ -237,7 +324,7 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
   let ⟨s0, manifolds0, contacts0⟩ := g
   let ob := i * BS
   let p := rd3 s0 ob
-  if p.y - BOUND >= MARGIN then return ⟨s0, manifolds0, contacts0⟩
+  if p.y - BOUND >= w.margin then return ⟨s0, manifolds0, contacts0⟩
   let q := rdQ s0 (ob + 3)
   let floor := w.count
   let key := floor * (w.count + 1) + i
@@ -250,8 +337,8 @@ def floorContacts (w : World) (g : Gen) (i : Nat) : Gen := Id.run do
     let local_ : V3 := ⟨if k % 2 == 0 then HALF else -HALF, if (k / 2) % 2 == 0 then HALF else -HALF,
       if k / 4 == 0 then HALF else -HALF⟩
     let c := p + rotate q local_
-    if c.y < MARGIN && added < 4 then
-      s := pushContact w.s oldBase oldFirst oldCount s floor i ⟨0, 1, 0⟩ ⟨c.x, 0, c.z⟩ c
+    if c.y < w.margin && added < 4 then
+      s := pushContact w.margin w.s oldBase oldFirst oldCount s floor i ⟨F_0_0, F_1_0, F_0_0⟩ ⟨c.x, F_0_0, c.z⟩ c
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
   return { s, manifolds, contacts := contacts0 + added }
@@ -266,8 +353,8 @@ def clip (poly : Array V3) (k : Nat) (sign : Float) : Array V3 := Id.run do
     let b := poly[(i + 1) % n]!
     let da := (if k == 0 then a.x else a.y) * sign - HALF
     let db := (if k == 0 then b.x else b.y) * sign - HALF
-    if da <= 0 then out := out.push a
-    if (da < 0 && db > 0) || (da > 0 && db < 0) then
+    if da <= F_0_0 then out := out.push a
+    if (da < F_0_0 && db > F_0_0) || (da > F_0_0 && db < F_0_0) then
       let t := da / (da - db)
       out := out.push (a + (b - a) * t)
   return out
@@ -280,13 +367,13 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
   let ca := rd3 s0 oa
   let cb := rd3 s0 ob
   let d := cb - ca
-  if d.dot d > (2.0 * BOUND + MARGIN) * (2.0 * BOUND + MARGIN) then return ⟨s0, manifolds0, contacts0⟩
+  if d.dot d > (F_2_0 * BOUND + w.margin) * (F_2_0 * BOUND + w.margin) then return ⟨s0, manifolds0, contacts0⟩
   let qa := rdQ s0 (oa + 3)
   let qb := rdQ s0 (ob + 3)
   let ax := #[axis qa 0, axis qa 1, axis qa 2]
   let bx := #[axis qb 0, axis qb 1, axis qb 2]
   -- Face axes of a, then of b.
-  let mut faceSep := -1.0e30
+  let mut faceSep := -F_1_0e30
   let mut faceAxis := 0 -- 0..2 a, 3..5 b
   for i in [0:3] do
     let n := ax[i]!
@@ -297,11 +384,11 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
   for i in [0:3] do
     let n := bx[i]!
     let sep := (d.dot n).abs - HALF - HALF * ((n.dot ax[0]!).abs + (n.dot ax[1]!).abs + (n.dot ax[2]!).abs)
-    if sep > faceSep + 0.0005 then
+    if sep > faceSep + F_0_0005 then
       faceSep := sep
       faceAxis := 3 + i
-  if faceSep > MARGIN then return ⟨s0, manifolds0, contacts0⟩
-  let mut edgeSep := -1.0e30
+  if faceSep > w.margin then return ⟨s0, manifolds0, contacts0⟩
+  let mut edgeSep := -F_1_0e30
   let mut edgeI := 0
   let mut edgeJ := 0
   let mut edgeN : V3 := V3.zero
@@ -309,8 +396,8 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     for j in [0:3] do
       let l := ax[i]!.cross bx[j]!
       let len2 := l.dot l
-      if len2 > 1.0e-6 then
-        let n := l * (1.0 / len2.sqrt)
+      if len2 > F_1_0em6 then
+        let n := l * (F_1_0 / len2.sqrt)
         let sep := (d.dot n).abs - HALF * ((n.dot ax[0]!).abs + (n.dot ax[1]!).abs + (n.dot ax[2]!).abs)
           - HALF * ((n.dot bx[0]!).abs + (n.dot bx[1]!).abs + (n.dot bx[2]!).abs)
         if sep > edgeSep then
@@ -318,38 +405,38 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
           edgeI := i
           edgeJ := j
           edgeN := n
-  if edgeSep > MARGIN then return ⟨s0, manifolds0, contacts0⟩
+  if edgeSep > w.margin then return ⟨s0, manifolds0, contacts0⟩
   let key := a * (w.count + 1) + b
   let (oldFirst, oldCount) := findManifold w.manifolds key 0 w.manifolds.size
   let oldBase := (w.count + 1) * BS
   let first := contacts0
   let mut s := s0
   let mut added := 0
-  if edgeSep > faceSep + 0.01 then
+  if edgeSep > faceSep + F_0_01 then
     -- Edge against edge: one point between the two closest edges.
-    let n := if d.dot edgeN < 0 then -edgeN else edgeN
+    let n := if d.dot edgeN < F_0_0 then -edgeN else edgeN
     let mut pa := ca
     let mut pb := cb
     for k in [0:3] do
       if k != edgeI then
         let e := ax[k]!
-        pa := pa + e * (if e.dot n > 0 then HALF else -HALF)
+        pa := pa + e * (if e.dot n > F_0_0 then HALF else -HALF)
       if k != edgeJ then
         let e := bx[k]!
-        pb := pb + e * (if e.dot n > 0 then -HALF else HALF)
+        pb := pb + e * (if e.dot n > F_0_0 then -HALF else HALF)
     let ua := ax[edgeI]!
     let ub := bx[edgeJ]!
     let r := pa - pb
     let e := ua.dot ub
     let f := ub.dot r
     let c := ua.dot r
-    let den := 1.0 - e * e
-    let sa := if den > 1.0e-9 then (e * f - c) / den else 0.0
+    let den := F_1_0 - e * e
+    let sa := if den > F_1_0em9 then (e * f - c) / den else F_0_0
     let sa := max (-HALF) (min HALF sa)
     let sb := max (-HALF) (min HALF (e * sa + f))
     let xa := pa + ua * sa
     let xb := pb + ub * sb
-    s := pushContact w.s oldBase oldFirst oldCount s a b n xa xb
+    s := pushContact w.margin w.s oldBase oldFirst oldCount s a b n xa xb
     added := 1
   else
     -- Face against face: clip the incident face to the reference face.
@@ -360,15 +447,15 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     let cRef := if refIsA then ca else cb
     let cInc := if refIsA then cb else ca
     let toInc := cInc - cRef
-    let n := if toInc.dot rx[k]! < 0 then -rx[k]! else rx[k]! -- out of the reference face
+    let n := if toInc.dot rx[k]! < F_0_0 then -rx[k]! else rx[k]! -- out of the reference face
     let mut best := 0
-    let mut bestDot := 0.0
+    let mut bestDot := F_0_0
     for i in [0:3] do
       let v := (ix[i]!.dot n).abs
       if v > bestDot then
         bestDot := v
         best := i
-    let fn := if ix[best]!.dot n > 0 then -ix[best]! else ix[best]!
+    let fn := if ix[best]!.dot n > F_0_0 then -ix[best]! else ix[best]!
     let fc := cInc + fn * HALF
     let u := ix[(best + 1) % 3]!
     let v := ix[(best + 2) % 3]!
@@ -378,16 +465,16 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     let toFace (p : V3) : V3 := let q := p - rc; ⟨q.dot r1, q.dot r2, q.dot n⟩
     let poly := #[toFace (fc + u * HALF + v * HALF), toFace (fc - u * HALF + v * HALF),
       toFace (fc - u * HALF - v * HALF), toFace (fc + u * HALF - v * HALF)]
-    let poly := clip (clip (clip (clip poly 0 1.0) 0 (-1.0)) 1 1.0) 1 (-1.0)
+    let poly := clip (clip (clip (clip poly 0 F_1_0) 0 (-F_1_0)) 1 F_1_0) 1 (-F_1_0)
     -- Keep the points within the margin, then at most four: the extremes along u + v and u - v.
     let mut kept : Array V3 := #[]
     for p in poly do
-      if p.z < MARGIN then kept := kept.push p
+      if p.z < w.margin then kept := kept.push p
     if kept.size > 4 then
       let mut pick : Array Nat := #[]
       for dir in [0:4] do
         let mut bi := 0
-        let mut bv := -1.0e30
+        let mut bv := -F_1_0e30
         for i in [0:kept.size] do
           let p := kept[i]!
           let val := match dir with
@@ -405,8 +492,8 @@ def cubeContacts (w : World) (g : Gen) (a b : Nat) : Gen := Id.run do
     for p in kept do
       let onReference := rc + r1 * p.x + r2 * p.y
       let onIncident := onReference + n * p.z
-      s := if refIsA then pushContact w.s oldBase oldFirst oldCount s a b nab onReference onIncident
-        else pushContact w.s oldBase oldFirst oldCount s a b nab onIncident onReference
+      s := if refIsA then pushContact w.margin w.s oldBase oldFirst oldCount s a b nab onReference onIncident
+        else pushContact w.margin w.s oldBase oldFirst oldCount s a b nab onIncident onReference
       added := added + 1
   let manifolds := if added == 0 then manifolds0 else manifolds0.push ((key <<< 32) + (first <<< 4) + added)
   return { s, manifolds, contacts := contacts0 + added }
@@ -517,31 +604,27 @@ structure System where
 
 /-- One contact's world anchors, constraint value C (Taylor-expanded about the step start, Sec. 4) and clamped
     force F. Returns (rA world, rB world, C, F, friction scale, friction bound). -/
-@[inline] def evaluate (s : FloatArray) (o oa ob : Nat) : V3 × V3 × V3 × V3 × Float × Float :=
-  let qa := rdQ s (oa + 3)
-  let qb := rdQ s (ob + 3)
-  let rAw := rotate qa (rd3 s (o + 11))
-  let rBw := rotate qb (rd3 s (o + 14))
+@[inline] def evaluate (s : FloatArray) (o oa ob : Nat) : V3 × V3 × Float × Float :=
   let n := rd3 s (o + 2)
   let t1 := rd3 s (o + 5)
   let t2 := rd3 s (o + 8)
   let dla := rd3 s oa - rd3 s (oa + 13)
   let dlb := rd3 s ob - rd3 s (ob + 13)
-  let daa := quatDiff qa (rdQ s (oa + 16))
-  let dab := quatDiff qb (rdQ s (ob + 16))
+  let daa := quatDiff (rdQ s (oa + 3)) (rdQ s (oa + 16))
+  let dab := quatDiff (rdQ s (ob + 3)) (rdQ s (ob + 16))
   let c0 := rd3 s (o + 17)
-  let row (j : V3) (c0 : Float) : Float :=
-    c0 * (1.0 - ALPHA) + j.dot dla + (rAw.cross j).dot daa - j.dot dlb - (rBw.cross j).dot dab
-  let c : V3 := ⟨row n c0.x, row t1 c0.y, row t2 c0.z⟩
+  let row (j : V3) (jA jB : Nat) (c0 : Float) : Float :=
+    c0 * (F_1_0 - ALPHA) + j.dot dla + (rd3 s (o + jA)).dot daa - j.dot dlb - (rd3 s (o + jB)).dot dab
+  let c : V3 := ⟨row n 28 37 c0.x, row t1 31 40 c0.y, row t2 34 43 c0.z⟩
   let k := rd3 s (o + 20)
   let l := rd3 s (o + 23)
-  let fn := min (k.x * c.x + l.x) 0.0
+  let fn := min (k.x * c.x + l.x) F_0_0
   let f1 := k.y * c.y + l.y
   let f2 := k.z * c.z + l.z
   let bound := fn.abs * s.get! (o + 27)
   let scale := (f1 * f1 + f2 * f2).sqrt
-  let (f1, f2) := if scale > bound && scale > 0 then (f1 * (bound / scale), f2 * (bound / scale)) else (f1, f2)
-  (rAw, rBw, c, ⟨fn, f1, f2⟩, scale, bound)
+  let (f1, f2) := if scale > bound && scale > F_0_0 then (f1 * (bound / scale), f2 * (bound / scale)) else (f1, f2)
+  (c, ⟨fn, f1, f2⟩, scale, bound)
 
 /-- Stamps the contacts of body i (the slice [first, last) of the body-to-contact list) into its system. -/
 partial def gather (s : FloatArray) (base i : Nat) (list : Array Nat) (k last : Nat) (m : System) : System :=
@@ -551,15 +634,15 @@ partial def gather (s : FloatArray) (base i : Nat) (list : Array Nat) (k last : 
     let o := base + c * CS
     let a := toIndex (s.get! o)
     let b := toIndex (s.get! (o + 1))
-    let (rAw, rBw, _, f, _, _) := evaluate s o (a * BS) (b * BS)
+    let (_, f, _, _) := evaluate s o (a * BS) (b * BS)
     let n := rd3 s (o + 2)
     let t1 := rd3 s (o + 5)
     let t2 := rd3 s (o + 8)
     let pen := rd3 s (o + 20)
     let m := if a == i then
-        ((m.stamp n (rAw.cross n) pen.x f.x).stamp t1 (rAw.cross t1) pen.y f.y).stamp t2 (rAw.cross t2) pen.z f.z
+        ((m.stamp n (rd3 s (o + 28)) pen.x f.x).stamp t1 (rd3 s (o + 31)) pen.y f.y).stamp t2 (rd3 s (o + 34)) pen.z f.z
       else
-        ((m.stamp (-n) (rBw.cross (-n)) pen.x f.x).stamp (-t1) (rBw.cross (-t1)) pen.y f.y).stamp (-t2) (rBw.cross (-t2)) pen.z f.z
+        ((m.stamp (-n) (-rd3 s (o + 37)) pen.x f.x).stamp (-t1) (-rd3 s (o + 40)) pen.y f.y).stamp (-t2) (-rd3 s (o + 43)) pen.z f.z
     gather s base i list (k + 1) last m
 
 /-- The primal update of body i (Eqs. 4-6). -/
@@ -567,11 +650,11 @@ def primal (base : Nat) (offsets list : Array Nat) (s : FloatArray) (i : Nat) : 
   let o := i * BS
   let mass := s.get! (o + 30)
   let moment := s.get! (o + 31)
-  let inverseH2 := 1.0 / (DT * DT)
+  let inverseH2 := F_1_0 / (DT * DT)
   let ml := mass * inverseH2
   let ma := moment * inverseH2
   let q := rdQ s (o + 3)
-  let m : System := ⟨ml, 0, ml, 0, 0, ml, ma, 0, ma, 0, 0, ma, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  let m : System := ⟨ml, F_0_0, ml, F_0_0, F_0_0, ml, ma, F_0_0, ma, F_0_0, F_0_0, ma, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0, F_0_0,
     (rd3 s o - rd3 s (o + 20)) * ml, quatDiff q (rdQ s (o + 23)) * ma⟩
   let m := gather s base i list offsets[i]! offsets[i + 1]! m
   let (dl, da) := m.solve (-m.bl) (-m.ba)
@@ -582,26 +665,26 @@ def dual (base : Nat) (s : FloatArray) (c : Nat) : FloatArray :=
   let o := base + c * CS
   let a := toIndex (s.get! o)
   let b := toIndex (s.get! (o + 1))
-  let (_, _, cv, f, scale, bound) := evaluate s o (a * BS) (b * BS)
+  let (cv, f, scale, bound) := evaluate s o (a * BS) (b * BS)
   let s := wr3 s (o + 23) f
   let k := rd3 s (o + 20)
-  let s := if f.x < 0 then s.set! (o + 20) (min (k.x + BETA * cv.x.abs) PENALTY_MAX) else s
+  let s := if f.x < F_0_0 then s.set! (o + 20) (min (k.x + BETA * cv.x.abs) PENALTY_MAX) else s
   if scale <= bound then
     let s := (s.set! (o + 21) (min (k.y + BETA * cv.y.abs) PENALTY_MAX)).set! (o + 22) (min (k.z + BETA * cv.z.abs) PENALTY_MAX)
-    s.set! (o + 26) (if (cv.y * cv.y + cv.z * cv.z).sqrt < STICK_THRESHOLD then 1.0 else 0.0)
+    s.set! (o + 26) (if (cv.y * cv.y + cv.z * cv.z).sqrt < STICK_THRESHOLD then F_1_0 else F_0_0)
   else s
 
 /-- Inertial targets and the adaptive warm start of body i (Eq. 2, and the VBD warm start). -/
-def beginStep (s : FloatArray) (i : Nat) : FloatArray :=
+def beginStep (gravity : Float) (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
   let p := rd3 s o
   let q := rdQ s (o + 3)
   let v := rd3 s (o + 7)
   let w := rd3 s (o + 10)
   let accel := (v.y - s.get! (o + 28)) / DT
-  let weight := max 0.0 (min 1.0 (-accel / GRAVITY.abs))
-  let weight := if weight == weight then weight else 0.0
-  let g : V3 := ⟨0, GRAVITY, 0⟩
+  let weight := max F_0_0 (min F_1_0 (-accel / gravity.abs))
+  let weight := if weight == weight then weight else F_0_0
+  let g : V3 := ⟨F_0_0, gravity, F_0_0⟩
   let s := wr3 s (o + 20) (p + v * DT + g * (DT * DT))
   let s := wrQ s (o + 23) (quatAdd q (w * DT))
   let s := wrQ (wr3 s (o + 13) p) (o + 16) q
@@ -611,8 +694,8 @@ def beginStep (s : FloatArray) (i : Nat) : FloatArray :=
 def endStep (s : FloatArray) (i : Nat) : FloatArray :=
   let o := i * BS
   let s := wr3 s (o + 27) (rd3 s (o + 7))
-  let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (1.0 / DT))
-  wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (1.0 / DT))
+  let s := wr3 s (o + 7) ((rd3 s o - rd3 s (o + 13)) * (F_1_0 / DT))
+  wr3 s (o + 10) (quatDiff (rdQ s (o + 3)) (rdQ s (o + 16)) * (F_1_0 / DT))
 
 /-- Insertion sort of the cube order by x; nearly sorted from the last step, so close to linear. -/
 def sortOrder (s : FloatArray) (order : Array Nat) : Array Nat := Id.run do
@@ -650,7 +733,7 @@ def step (w : World) : World := Id.run do
   let mut g : Gen := { s := ns, manifolds := Array.emptyWithCapacity (count * 2), contacts := 0 }
   for i in [0:count] do
     g := floorContacts old g i
-  let reach := 2.0 * BOUND + MARGIN
+  let reach := F_2_0 * BOUND + w.margin
   let mut parent := Array.range count
   for ia in [0:count] do
     let a := order[ia]!
@@ -669,7 +752,7 @@ def step (w : World) : World := Id.run do
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
   let manifolds := g.manifolds.qsort (· < ·)
-  let mut s := forRange beginStep 0 count g.s
+  let mut s := forRange (beginStep w.gravity) 0 count g.s
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2).
   let mut counts := Array.replicate (count + 2) 0
   for c in [0:contacts] do
@@ -689,7 +772,7 @@ def step (w : World) : World := Id.run do
     cursor := cursor.modify a (· + 1)
     list := list.set! cursor[b]! c
     cursor := cursor.modify b (· + 1)
-  for _ in [0:ITERATIONS] do
+  for _ in [0:w.iterations] do
     s := forRange (primal bodyEnd offsets list) 0 count s
     s := forRange (dual bodyEnd) 0 contacts s
   s := forRange endStep 0 count s
@@ -717,7 +800,7 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
   let s := w.s
   let p := rd3 s o
   let hp := rd3 w.hand (i * 7)
-  let lin : V3 := (hp - p) * (1.0 / DT)
+  let lin : V3 := (hp - p) * (F_1_0 / DT)
   let speed := (lin.dot lin).sqrt
   let lin : V3 := if speed > HOLD_MAX_SPEED then lin * (HOLD_MAX_SPEED / speed) else lin
   let q := rdQ s (o + 3)
@@ -731,9 +814,9 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
   let ex := t.w * bx + t.x * bw + t.y * bz - t.z * by_
   let ey := t.w * by_ - t.x * bz + t.y * bw + t.z * bx
   let ez := t.w * bz + t.x * by_ - t.y * bx + t.z * bw
-  let (ew, ex, ey, ez) := if ew < 0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
+  let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
   let sine := (ex * ex + ey * ey + ez * ez).sqrt
-  let rate := if sine > 1.0e-300 then 2.0 * Float.atan2 sine ew / (sine * DT) else 0.0
+  let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
   let ang : V3 := ⟨ex * rate, ey * rate, ez * rate⟩
   let aspeed := (ang.dot ang).sqrt
   let ang : V3 := if aspeed > HOLD_MAX_ANGULAR_SPEED then ang * (HOLD_MAX_ANGULAR_SPEED / aspeed) else ang
@@ -760,8 +843,9 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
     let gid := readU32 input (o + 4)
     if opcode == 2 then
       let c := readF64 input (o + 8)
-      let count := if c >= 1.0 then c.toUInt64.toNat else w.count
-      return reset count (readF64 input (o + 16)).toUInt64.toNat
+      let count := if c >= F_1_0 then c.toUInt64.toNat else w.count
+      return reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
+        (readF64 input (o + 40)).toUInt64.toNat
     if gid >= 1 && gid <= w.count then
       let i := gid - 1
       w := { w with forced := w.forced.set! i true }
@@ -774,8 +858,8 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
         let o2 := i * BS
         let mut s := w.s
         for c in [0:3] do
-          s := s.set! (o2 + 7 + c) (clampAbs (readF64 input (o + 8 + 8 * c)) 100.0)
-          s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) 200.0)
+          s := s.set! (o2 + 7 + c) (clampAbs (readF64 input (o + 8 + 8 * c)) F_100_0)
+          s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) F_200_0)
         w := { w with s }
   for i in [0:w.count] do
     if w.held[i]! then
@@ -802,7 +886,7 @@ def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
     for k in [0:3] do
       b := pushU64 b (w.s.get! (o + k)).toBits
     let q := rdQ w.s (o + 3)
-    let inv := 1.0 / (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt
+    let inv := F_1_0 / (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt
     b := pushU64 b (q.w * inv).toBits
     b := pushU64 b (q.x * inv).toBits
     b := pushU64 b (q.y * inv).toBits
