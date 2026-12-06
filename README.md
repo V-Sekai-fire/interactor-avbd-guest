@@ -15,7 +15,15 @@ C++, compiled for RV64 and run as a guest on the FlowRV interpreter.
   a scene moved by whole metres anywhere in the wire's Int64-micrometre range (about ±61 AU) steps bit for bit the
   same as at the origin. A planted 1e-11 m nudge must be caught.
 
-The 16-cube resting tick takes 140,504 FlowRV instructions, a 27-cube block 1,814,510 and a 64-cube block 5,335,999. JoltPhysics takes 206,254 for the same scene
-([interactor-jolt-guest](https://github.com/V-Sekai-fire/interactor-jolt-guest)).
+FlowRV instructions per tick, all cubes awake, the same scenes and probe for both engines (desk, 2026-12-06):
+
+| Cubes (layout) | AVBD | JoltPhysics ([interactor-jolt-guest](https://github.com/V-Sekai-fire/interactor-jolt-guest)) | AVBD ÷ Jolt |
+|---|---|---|---|
+| 16 (0, on the floor) | 139,209 | 215,203 | 0.65 |
+| 8 (5, a tower) | 144,885 | 194,284 | 0.75 |
+| 27 (6, a block) | 1,788,845 | 2,138,359 | 0.84 |
+| 64 (6) | 5,112,356 | 6,312,781 | 0.81 |
+| 125 (6) | 11,332,709 | 14,541,536 | 0.78 |
+| 216 (6) | 21,654,661 | 27,534,956 | 0.79 |
 
 The build scripts still point at the author's desk paths.
