@@ -263,60 +263,22 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let t := t * (F_1_0 / (t.dot t).sqrt)
   (t, n.cross t)
 
-/-- The last of last step's contacts whose B anchor lies within 5 mm of (bx, by, bz), as its offset + 1 (0 for
-    none); a stuck match moves the anchor it is compared with. Scalar arguments only, so the scan allocates nothing. -/
-partial def matchOld (old : FloatArray) (first count k : Nat) (bx by_ bz : Float) (found : Nat) : Nat :=
-  if k >= count then found
-  else
-    let o := first + k * CS
-    let dx := old.get! (o + 14) - bx
-    let dy := old.get! (o + 15) - by_
-    let dz := old.get! (o + 16) - bz
-    if dx * dx + dy * dy + dz * dz < F_2_5em5 then
-      if old.get! (o + 26) > F_0_5 then
-        matchOld old first count (k + 1) (old.get! (o + 14)) (old.get! (o + 15)) (old.get! (o + 16)) (o + 1)
-      else matchOld old first count (k + 1) bx by_ bz (o + 1)
-    else matchOld old first count (k + 1) bx by_ bz found
+/-- Queues one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b, with
+    the range of last step's contacts of its manifold to match; the contact kernel (slang/AvbdSlang/Contacts.lean)
+    turns each request into its record: anchors, warm start, basis, C0 and Jacobians. -/
+def pushContact (_margin _penaltyMin : Float) (_old : FloatArray) (_oldBase oldFirst oldCount : Nat) (s : FloatArray)
+    (a b : Nat) (nab xA xB : V3) : FloatArray :=
+  let s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
+  let s := push3 (push3 (push3 s nab) xA) xB
+  (s.push oldFirst.toUInt64.toFloat).push oldCount.toUInt64.toFloat
 
-/-- Appends one contact between bodies a and b at world points xA (on a) and xB (on b), normal nab from a to b.
-    A point of last step's manifold (old contacts at [oldFirst, oldFirst + oldCount)) whose b-space anchor is
-    within 5 mm carries over its penalty, lambda and stick, and while it sticks, its anchors (static friction). -/
-def pushContact (margin penaltyMin : Float) (old : FloatArray) (oldBase oldFirst oldCount : Nat) (s : FloatArray) (a b : Nat)
-    (nab xA xB : V3) : FloatArray := Id.run do
-  let oa := a * BS
-  let ob := b * BS
-  let pa := rd3 s oa
-  let pb := rd3 s ob
-  let qa := rdQ s (oa + 3)
-  let qb := rdQ s (ob + 3)
-  let rA0 := rotateInverse qa (xA - pa)
-  let rB0 := rotateInverse qb (xB - pb)
-  let found := matchOld old (oldBase + oldFirst * CS) oldCount 0 rB0.x rB0.y rB0.z 0
-  let (rA, rB, penalty, lambda, stick) :=
-    if found == 0 then (rA0, rB0, V3.zero, V3.zero, F_0_0)
-    else
-      let o := found - 1
-      let stick := old.get! (o + 26)
-      if stick > F_0_5 then (rd3 old (o + 11), rd3 old (o + 14), rd3 old (o + 20), rd3 old (o + 23), stick)
-      else (rA0, rB0, rd3 old (o + 20), rd3 old (o + 23), stick)
-  let n := -nab
-  let (t1, t2) := tangents n
-  -- Error at the step start, then the warm start of the duals and penalties (Eq. 19).
-  let rAw := rotate qa rA
-  let rBw := rotate qb rB
-  let d := (pa + rAw) - (pb + rBw)
-  let c0 : V3 := ⟨n.dot d + margin, t1.dot d, t2.dot d⟩
-  let lambda0 := lambda * (ALPHA * GAMMA)
-  let clampPenalty (x : Float) : Float := max penaltyMin (min PENALTY_MAX (x * GAMMA))
-  let penalty0 : V3 := ⟨clampPenalty penalty.x, clampPenalty penalty.y, clampPenalty penalty.z⟩
-  let mut s := (s.push a.toUInt64.toFloat).push b.toUInt64.toFloat
-  s := push3 (push3 (push3 s n) t1) t2
-  s := push3 (push3 s rA) rB
-  s := push3 (push3 (push3 s c0) penalty0) lambda0
-  s := (s.push stick).push FRICTION
-  -- Angular Jacobian rows, fixed for the step as in the demo: A's at 28, B's at 37.
-  s := push3 (push3 (push3 s (rAw.cross n)) (rAw.cross t1)) (rAw.cross t2)
-  return push3 (push3 (push3 s (rBw.cross n)) (rBw.cross t1)) (rBw.cross t2)
+def REQUEST : Nat := 13
+
+@[extern "cube_build_contacts"] opaque buildContacts (s : FloatArray) (old : @& FloatArray)
+  (count oldContacts requests : USize) (params : @& FloatArray) : FloatArray
+
+def contactParams (margin penaltyMin : Float) : FloatArray :=
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5]⟩
 
 /-- Binary search of last step's manifolds for key; returns (first contact, count) or (0, 0). -/
 partial def findManifold (manifolds : Array Nat) (key : Nat) (lo hi : Nat) : Nat × Nat :=
@@ -784,7 +746,9 @@ def step (w : World) : World := Id.run do
   let island := (Array.range count).map (fun i => unionFind parent i)
   let contacts := g.contacts
   let manifolds := g.manifolds.qsort (· < ·)
-  let mut s := forRange (beginStep w.gravity) 0 count g.s
+  let built := buildContacts g.s w.s count.toUSize w.contacts.toUSize contacts.toUSize
+    (contactParams w.margin w.penaltyMin)
+  let mut s := forRange (beginStep w.gravity) 0 count built
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2).
   let mut counts := Array.replicate (count + 2) 0
   for c in [0:contacts] do
