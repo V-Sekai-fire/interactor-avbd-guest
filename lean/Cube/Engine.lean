@@ -184,6 +184,8 @@ structure World where
   iterations : Nat := ITERATIONS
   margin : Float := MARGIN
   gravity : Float := GRAVITY
+  /-- Iterate in the Slang kernel (true) or in Lean, the oracle (false). -/
+  kernel : Bool := true
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -234,7 +236,7 @@ def harnessPosition (i count layout : Nat) : V3 :=
 
 /-- Defects the harness plants to check that its lanes catch them: 1 no solver iterations, 2 a 3 cm margin,
     3 gravity upward. -/
-def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) : World := Id.run do
+def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : Bool := true) : World := Id.run do
   let count := max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
@@ -247,7 +249,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) : World := 
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 (Array.range count) Array.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity
+    iterations margin gravity kernel
   return world
 
 /-! ## Contacts -/
@@ -660,6 +662,17 @@ def primal (base : Nat) (offsets list : Array Nat) (s : FloatArray) (i : Nat) : 
   let (dl, da) := m.solve (-m.bl) (-m.ba)
   wrQ (wr3 s o (rd3 s o + dl)) (o + 3) (quatAdd q da)
 
+def F_WIRE_QUANTUM : Float := 0.000001
+
+/-- Whether any body moved a wire quantum between two states: its centre, or a corner turned by its rotation. -/
+def movedAQuantum (a b : FloatArray) (count : Nat) : Bool := Id.run do
+  for i in [0:count] do
+    let o := i * BS
+    let d := rd3 b o - rd3 a o
+    let r := quatDiff (rdQ b (o + 3)) (rdQ a (o + 3)) * BOUND
+    if d.dot d >= F_WIRE_QUANTUM * F_WIRE_QUANTUM || r.dot r >= F_WIRE_QUANTUM * F_WIRE_QUANTUM then return true
+  return false
+
 /-- The dual update of one contact (Eqs. 11, 16). -/
 def dual (base : Nat) (s : FloatArray) (c : Nat) : FloatArray :=
   let o := base + c * CS
@@ -721,6 +734,12 @@ def unite (parent : Array Nat) (a b : Nat) : Array Nat :=
 
 def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
+/-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
+@[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (count contacts iterations : USize)
+  (offsets list : @& Array Nat) (params : @& FloatArray) : FloatArray
+
+def kernelParams : FloatArray := ⟨#[DT, ALPHA, BETA, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND]⟩
+
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
@@ -772,9 +791,15 @@ def step (w : World) : World := Id.run do
     cursor := cursor.modify a (· + 1)
     list := list.set! cursor[b]! c
     cursor := cursor.modify b (· + 1)
-  for _ in [0:w.iterations] do
-    s := forRange (primal bodyEnd offsets list) 0 count s
-    s := forRange (dual bodyEnd) 0 contacts s
+  -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
+  if w.kernel then
+    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize offsets list kernelParams
+  else
+    for _ in [0:w.iterations] do
+      let before := s
+      s := forRange (primal bodyEnd offsets list) 0 count s
+      s := forRange (dual bodyEnd) 0 contacts s
+      if !movedAQuantum before s count then break
   s := forRange endStep 0 count s
   return { w with s, contacts, order, manifolds, island, contactsLastStep := contacts }
 

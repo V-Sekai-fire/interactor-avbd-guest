@@ -1,0 +1,249 @@
+-- SPDX-FileCopyrightText: 2026 K. S. Ernest (iFire) Lee
+-- SPDX-License-Identifier: MIT
+import LeanSlang
+
+/-!
+# The AVBD iterations of one cube tick, as one Slang kernel
+
+The primal sweep over bodies and the dual sweep over contacts (Giles, avbd-demo3d), repeated until an
+iteration moves no body a wire quantum, as Jolt stops once an iteration applies no impulse. One thread runs
+the Gauss-Seidel sweeps in order, so the result is deterministic.
+
+Slang has no double here, so the kernel works on deltas from the step start: `body` holds each body's
+position change, rotation, step-start rotation, inertial target change and rotation, and its mass and
+moment over dt². The host keeps the absolute double positions and adds the deltas back.
+
+Buffers: `body` 24 floats per body (the static floor last), `contact` the host's 46-float contact records,
+`offsets` and `list` the body-to-contact CSR, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
+penalty max, stick threshold, squared wire quantum, cube bound).
+-/
+
+namespace AvbdSlang
+open LeanSlang
+
+abbrev E := SlangExpr
+instance : Add E := ⟨.bin "+"⟩
+instance : Sub E := ⟨.bin "-"⟩
+instance : Mul E := ⟨.bin "*"⟩
+instance : Div E := ⟨.bin "/"⟩
+instance : Neg E := ⟨.un "-"⟩
+
+def v (n : String) : E := .var n
+def u (n : Nat) : E := .litUint n
+def f (x : Float) : E := .litFloat x
+def call (n : String) (a : List E) : E := .call n a
+def mem (e : E) (m : String) : E := .member e m
+def lt (a b : E) : E := .bin "<" a b
+def ge (a b : E) : E := .bin ">=" a b
+def le (a b : E) : E := .bin "<=" a b
+def gt (a b : E) : E := .bin ">" a b
+def eq (a b : E) : E := .bin "==" a b
+def andE (a b : E) : E := .bin "&&" a b
+def orE (a b : E) : E := .bin "||" a b
+def sel (c t e : E) : E := .ternary c t e
+
+def F : SlangType := .scalar .float
+def F3 : SlangType := .vec .float 3
+def F4 : SlangType := .vec .float 4
+def U : SlangType := .scalar .uint
+
+def body (i : E) : E := .index (v "body") i
+def contact (i : E) : E := .index (v "contact") i
+def param (k : Nat) : E := .index (v "params") (u k)
+def ld3 (buf : E → E) (o : E) : E := call "float3" [buf o, buf (o + u 1), buf (o + u 2)]
+def ld4 (buf : E → E) (o : E) : E := call "float4" [buf o, buf (o + u 1), buf (o + u 2), buf (o + u 3)]
+def st3 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
+  [.assign (buf o) (mem x "x"), .assign (buf (o + u 1)) (mem x "y"), .assign (buf (o + u 2)) (mem x "z")]
+def st4 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
+  st3 buf o x ++ [.assign (buf (o + u 3)) (mem x "w")]
+def dot (a b : E) : E := call "dot" [a, b]
+
+def let1 (t : SlangType) (n : String) (e : E) : SlangStmt := .declInit t n e
+def set (a b : E) : SlangStmt := .assign a b
+
+/-- Quaternions are float4 (w, x, y, z) in components (x, y, z, w). -/
+def qw (q : E) : E := mem q "x"
+def qx (q : E) : E := mem q "y"
+def qy (q : E) : E := mem q "z"
+def qz (q : E) : E := mem q "w"
+
+def quatDiffFn : SlangFunctionDecl :=
+  let a := v "a"; let b := v "b"
+  { retType := F3, name := "quatDiff", params := [{ name := "a", type := F4 }, { name := "b", type := F4 }]
+    body := [.retExpr (call "float3"
+      [ f 2.0 * (-(qw a) * qx b + qx a * qw b - qy a * qz b + qz a * qy b)
+      , f 2.0 * (-(qw a) * qy b + qx a * qz b + qy a * qw b - qz a * qx b)
+      , f 2.0 * (-(qw a) * qz b - qx a * qy b + qy a * qx b + qz a * qw b)])] }
+
+def quatAddFn : SlangFunctionDecl :=
+  let q := v "q"; let d := v "d"
+  { retType := F4, name := "quatAdd", params := [{ name := "q", type := F4 }, { name := "d", type := F3 }]
+    body :=
+      [ let1 F "w" (qw q - f 0.5 * (mem d "x" * qx q + mem d "y" * qy q + mem d "z" * qz q))
+      , let1 F "x" (qx q + f 0.5 * (mem d "x" * qw q + mem d "y" * qz q - mem d "z" * qy q))
+      , let1 F "y" (qy q + f 0.5 * (mem d "y" * qw q + mem d "z" * qx q - mem d "x" * qz q))
+      , let1 F "z" (qz q + f 0.5 * (mem d "z" * qw q + mem d "x" * qy q - mem d "y" * qx q))
+      , let1 F "inv" (f 1.0 / call "sqrt" [v "w" * v "w" + v "x" * v "x" + v "y" * v "y" + v "z" * v "z"])
+      , .retExpr (call "float4" [v "w" * v "inv", v "x" * v "inv", v "y" * v "inv", v "z" * v "inv"]) ] }
+
+/-- One contact's constraint value (Taylor form about the step start) and its clamped force. -/
+def evaluateFn : SlangFunctionDecl :=
+  let co := v "co"
+  let oa := v "oa"; let ob := v "ob"
+  let row (j : E) (ja jb : Nat) (c0 : E) : E :=
+    c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (ld3 contact (co + u ja)) (v "daa")
+      - dot j (v "dlb") - dot (ld3 contact (co + u jb)) (v "dab")
+  { retType := F3, name := "evaluate"
+    params := [{ name := "co", type := U }, { name := "cv", type := F3, qualifier := .qOut },
+               { name := "scale", type := F, qualifier := .qOut }, { name := "bound", type := F, qualifier := .qOut }]
+    body :=
+      [ let1 U "oa" (call "uint" [contact co] * u 24)
+      , let1 U "ob" (call "uint" [contact (co + u 1)] * u 24)
+      , let1 F3 "dla" (ld3 body oa)
+      , let1 F3 "dlb" (ld3 body ob)
+      , let1 F3 "daa" (call "quatDiff" [ld4 body (oa + u 3), ld4 body (oa + u 7)])
+      , let1 F3 "dab" (call "quatDiff" [ld4 body (ob + u 3), ld4 body (ob + u 7)])
+      , let1 F3 "c0" (ld3 contact (co + u 17))
+      , set (v "cv") (call "float3"
+          [ row (ld3 contact (co + u 2)) 28 37 (mem (v "c0") "x")
+          , row (ld3 contact (co + u 5)) 31 40 (mem (v "c0") "y")
+          , row (ld3 contact (co + u 8)) 34 43 (mem (v "c0") "z") ])
+      , let1 F3 "k" (ld3 contact (co + u 20))
+      , let1 F3 "l" (ld3 contact (co + u 23))
+      , let1 F "fn" (call "min" [mem (v "k") "x" * mem (v "cv") "x" + mem (v "l") "x", f 0.0])
+      , let1 F "f1" (mem (v "k") "y" * mem (v "cv") "y" + mem (v "l") "y")
+      , let1 F "f2" (mem (v "k") "z" * mem (v "cv") "z" + mem (v "l") "z")
+      , set (v "bound") (call "abs" [v "fn"] * contact (co + u 27))
+      , set (v "scale") (call "sqrt" [v "f1" * v "f1" + v "f2" * v "f2"])
+      , .ifThen (andE (gt (v "scale") (v "bound")) (gt (v "scale") (f 0.0)))
+          [ set (v "f1") (v "f1" * (v "bound" / v "scale")), set (v "f2") (v "f2" * (v "bound" / v "scale")) ] []
+      , .retExpr (call "float3" [v "fn", v "f1", v "f2"]) ] }
+
+/-- The 6x6 system's entries: lower triangles of the linear (l) and angular (a) blocks, the angular-by-linear
+    block (c), as the Lean engine and the demo keep them. -/
+def entries : List String :=
+  ["l00", "l10", "l11", "l20", "l21", "l22", "a00", "a10", "a11", "a20", "a21", "a22",
+   "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
+
+def comp (e : E) (k : Nat) : E := mem e (match k with | 0 => "x" | 1 => "y" | _ => "z")
+
+/-- Stamps one row (linear Jacobian jl, angular ja, stiffness k, force fr) into the system. -/
+def stamp (jl ja k fr : E) : List SlangStmt :=
+  let acc (n : String) (x : E) : SlangStmt := set (v n) (v n + k * x)
+  [ acc "l00" (comp jl 0 * comp jl 0), acc "l10" (comp jl 1 * comp jl 0), acc "l11" (comp jl 1 * comp jl 1)
+  , acc "l20" (comp jl 2 * comp jl 0), acc "l21" (comp jl 2 * comp jl 1), acc "l22" (comp jl 2 * comp jl 2)
+  , acc "a00" (comp ja 0 * comp ja 0), acc "a10" (comp ja 1 * comp ja 0), acc "a11" (comp ja 1 * comp ja 1)
+  , acc "a20" (comp ja 2 * comp ja 0), acc "a21" (comp ja 2 * comp ja 1), acc "a22" (comp ja 2 * comp ja 2)
+  , acc "c00" (comp ja 0 * comp jl 0), acc "c01" (comp ja 0 * comp jl 1), acc "c02" (comp ja 0 * comp jl 2)
+  , acc "c10" (comp ja 1 * comp jl 0), acc "c11" (comp ja 1 * comp jl 1), acc "c12" (comp ja 1 * comp jl 2)
+  , acc "c20" (comp ja 2 * comp jl 0), acc "c21" (comp ja 2 * comp jl 1), acc "c22" (comp ja 2 * comp jl 2)
+  , set (v "bl") (v "bl" + jl * fr), set (v "ba") (v "ba" + ja * fr) ]
+
+/-- The demo's LDL^T solve of the 6x6 system for -(bl, ba), into xl and xa. -/
+def solve : List SlangStmt :=
+  let s (n : String) (e : E) := let1 F n e
+  let A (n : String) := v n
+  [ s "L21" (A "l10" / A "l00"), s "L31" (A "l20" / A "l00"), s "L41" (A "c00" / A "l00")
+  , s "L51" (A "c10" / A "l00"), s "L61" (A "c20" / A "l00"), s "D1" (A "l00")
+  , s "D2" (A "l11" - v "L21" * v "L21" * v "D1")
+  , s "L32" ((A "l21" - v "L21" * v "L31" * v "D1") / v "D2")
+  , s "L42" ((A "c01" - v "L21" * v "L41" * v "D1") / v "D2")
+  , s "L52" ((A "c11" - v "L21" * v "L51" * v "D1") / v "D2")
+  , s "L62" ((A "c21" - v "L21" * v "L61" * v "D1") / v "D2")
+  , s "D3" (A "l22" - (v "L31" * v "L31" * v "D1" + v "L32" * v "L32" * v "D2"))
+  , s "L43" ((A "c02" - v "L31" * v "L41" * v "D1" - v "L32" * v "L42" * v "D2") / v "D3")
+  , s "L53" ((A "c12" - v "L31" * v "L51" * v "D1" - v "L32" * v "L52" * v "D2") / v "D3")
+  , s "L63" ((A "c22" - v "L31" * v "L61" * v "D1" - v "L32" * v "L62" * v "D2") / v "D3")
+  , s "D4" (A "a00" - (v "L41" * v "L41" * v "D1" + v "L42" * v "L42" * v "D2" + v "L43" * v "L43" * v "D3"))
+  , s "L54" ((A "a10" - v "L41" * v "L51" * v "D1" - v "L42" * v "L52" * v "D2" - v "L43" * v "L53" * v "D3") / v "D4")
+  , s "L64" ((A "a20" - v "L41" * v "L61" * v "D1" - v "L42" * v "L62" * v "D2" - v "L43" * v "L63" * v "D3") / v "D4")
+  , s "D5" (A "a11" - (v "L51" * v "L51" * v "D1" + v "L52" * v "L52" * v "D2" + v "L53" * v "L53" * v "D3"
+      + v "L54" * v "L54" * v "D4"))
+  , s "L65" ((A "a21" - v "L51" * v "L61" * v "D1" - v "L52" * v "L62" * v "D2" - v "L53" * v "L63" * v "D3"
+      - v "L54" * v "L64" * v "D4") / v "D5")
+  , s "D6" (A "a22" - (v "L61" * v "L61" * v "D1" + v "L62" * v "L62" * v "D2" + v "L63" * v "L63" * v "D3"
+      + v "L64" * v "L64" * v "D4" + v "L65" * v "L65" * v "D5"))
+  , s "y1" (-(mem (v "bl") "x"))
+  , s "y2" (-(mem (v "bl") "y") - v "L21" * v "y1")
+  , s "y3" (-(mem (v "bl") "z") - v "L31" * v "y1" - v "L32" * v "y2")
+  , s "y4" (-(mem (v "ba") "x") - v "L41" * v "y1" - v "L42" * v "y2" - v "L43" * v "y3")
+  , s "y5" (-(mem (v "ba") "y") - v "L51" * v "y1" - v "L52" * v "y2" - v "L53" * v "y3" - v "L54" * v "y4")
+  , s "y6" (-(mem (v "ba") "z") - v "L61" * v "y1" - v "L62" * v "y2" - v "L63" * v "y3" - v "L64" * v "y4"
+      - v "L65" * v "y5")
+  , s "xa2" (v "y6" / v "D6")
+  , s "xa1" (v "y5" / v "D5" - v "L65" * v "xa2")
+  , s "xa0" (v "y4" / v "D4" - v "L54" * v "xa1" - v "L64" * v "xa2")
+  , s "xl2" (v "y3" / v "D3" - v "L43" * v "xa0" - v "L53" * v "xa1" - v "L63" * v "xa2")
+  , s "xl1" (v "y2" / v "D2" - v "L32" * v "xl2" - v "L42" * v "xa0" - v "L52" * v "xa1" - v "L62" * v "xa2")
+  , s "xl0" (v "y1" / v "D1" - v "L21" * v "xl1" - v "L31" * v "xl2" - v "L41" * v "xa0" - v "L51" * v "xa1"
+      - v "L61" * v "xa2") ]
+
+/-- The primal update of body i (Eqs. 4-6). -/
+def primal : List SlangStmt :=
+  let o := v "o"
+  let diag (n : String) : Bool := n == "l00" || n == "l11" || n == "l22" || n == "a00" || n == "a11" || n == "a22"
+  [ let1 U "o" (v "i" * u 24)
+  , let1 F3 "dl" (ld3 body o)
+  , let1 F4 "q" (ld4 body (o + u 3))
+  , let1 F "ml" (body (o + u 18))
+  , let1 F "ma" (body (o + u 19)) ]
+  ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "ml" else "ma") else f 0.0))
+  ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
+     , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
+     , .forCount "k" (.index (v "offsets") (v "i")) (.index (v "offsets") (v "i" + u 1)) (
+         [ let1 U "co" (.index (v "list") (v "k") * u 46)
+         , let1 F3 "cv" (f 0.0), let1 F "scale" (f 0.0), let1 F "bound" (f 0.0)
+         , let1 F3 "fr" (call "evaluate" [v "co", v "cv", v "scale", v "bound"])
+         , let1 Bool' "isA" (eq (call "uint" [contact (v "co")]) (v "i"))
+         , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0)))
+         , let1 U "jo" (sel (v "isA") (u 28) (u 37)) ]
+         ++ (List.range 3).foldr (fun r acc =>
+              stamp (ld3 contact (v "co" + u (2 + 3 * r)) * v "sg") (ld3 contact (v "co" + v "jo" + u (3 * r)) * v "sg")
+                (contact (v "co" + u (20 + r))) (comp (v "fr") r) ++ acc) [])
+     ] ++ solve ++
+     [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
+     , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
+     ++ st3 body o (v "dl" + v "xl")
+     ++ st4 body (o + u 3) (call "quatAdd" [v "q", v "xa"])
+     ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (param 4))
+                       (ge (dot (v "xa") (v "xa") * param 5 * param 5) (param 4)))
+            [set (v "moved") (u 1)] [] ]
+where Bool' : SlangType := .scalar .bool
+
+/-- The dual update of contact c (Eqs. 11, 16). -/
+def dual : List SlangStmt :=
+  let co := v "co"
+  [ let1 U "co" (v "c" * u 46)
+  , let1 F3 "cv" (f 0.0), let1 F "scale" (f 0.0), let1 F "bound" (f 0.0)
+  , let1 F3 "fr" (call "evaluate" [co, v "cv", v "scale", v "bound"]) ]
+  ++ st3 contact (co + u 23) (v "fr")
+  ++ [ .ifThen (lt (mem (v "fr") "x") (f 0.0))
+        [set (contact (co + u 20)) (call "min" [contact (co + u 20) + param 1 * call "abs" [mem (v "cv") "x"], param 2])] []
+     , .ifThen (le (v "scale") (v "bound"))
+        [ set (contact (co + u 21)) (call "min" [contact (co + u 21) + param 1 * call "abs" [mem (v "cv") "y"], param 2])
+        , set (contact (co + u 22)) (call "min" [contact (co + u 22) + param 1 * call "abs" [mem (v "cv") "z"], param 2])
+        , set (contact (co + u 26)) (sel (lt (call "sqrt" [mem (v "cv") "y" * mem (v "cv") "y"
+            + mem (v "cv") "z" * mem (v "cv") "z"]) (param 3)) (f 1.0) (f 0.0)) ] [] ]
+
+def mainFn : SlangFunctionDecl :=
+  { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
+    params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
+    body :=
+      [ let1 U "it" (u 0)
+      , let1 U "moved" (u 1)
+      , .whileLoop (andE (lt (v "it") (.index (v "sizes") (u 2))) (eq (v "moved") (u 1)))
+          [ set (v "moved") (u 0)
+          , .forCount "i" (u 0) (.index (v "sizes") (u 0)) primal
+          , .forCount "c" (u 0) (.index (v "sizes") (u 1)) dual
+          , set (v "it") (v "it" + u 1) ]
+      , set (.index (v "sizes") (u 3)) (v "it") ] }
+
+def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
+  { name, type := t, binding := some n, space := some 0 }
+
+def solveModule : SlangShaderModule :=
+  { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.roBuf U),
+                 bnd 3 "list" (.roBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F) ]
+    functions := [quatDiffFn, quatAddFn, evaluateFn, mainFn] }
+
+end AvbdSlang

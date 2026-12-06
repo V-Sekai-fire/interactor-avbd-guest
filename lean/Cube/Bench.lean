@@ -17,7 +17,8 @@ def main (args : List String) : IO Unit := do
   let ticks := args[2]!.toNat!
   let seed := (args[3]?.getD "0").toNat!
   let defect := (args[4]?.getD "0").toNat!
-  let mut w := Cube.reset cubes layout seed defect
+  let kernel := (args[5]?.getD "1") == "1"
+  let mut w := Cube.reset cubes layout seed defect kernel
   let start0 := w.s
   let start ← IO.monoNanosNow
   for _ in [0:ticks] do
