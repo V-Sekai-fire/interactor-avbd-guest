@@ -54,6 +54,9 @@ def U : SlangType := .scalar .int
 def body (i : E) : E := .index (v "body") i
 def contact (i : E) : E := .index (v "contact") i
 def param (k : Nat) : E := .index (v "params") (u k)
+/-- A parameter, read once into a local at the kernel's start: the buffers may alias, so a load from `params` after
+    any store would be repeated. -/
+def pv (k : Nat) : E := v s!"p{k}"
 def ld3 (buf : E → E) (o : E) : E := call "float3" [buf o, buf (o + u 1), buf (o + u 2)]
 def ld4 (buf : E → E) (o : E) : E := call "float4" [buf o, buf (o + u 1), buf (o + u 2), buf (o + u 3)]
 def st3 (buf : E → E) (o : E) (x : E) : List SlangStmt :=
@@ -100,14 +103,14 @@ def cache (i : E) : E := .index (v "cvc") i
 /-- The constraint value cv of the record at `co` from the body deltas (Taylor form about the step start). -/
 def evaluateCv : List SlangStmt :=
   let co := v "co"
-  let rowA (j : E) (ja : String) (c0 : E) : E := c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (v ja) (v "daa")
+  let rowA (j : E) (ja : String) (c0 : E) : E := c0 * (f 1.0 - pv 0) + dot j (v "dla") + dot (v ja) (v "daa")
   let row (j : E) (ja jb : String) (c0 : E) : E := rowA j ja c0 - dot j (v "dlb") - dot (v jb) (v "dab")
   [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
   , let1 F3 "dla" (ld3 body (v "oa"))
   , let1 F3 "daa" (ld3 body (v "oa" + u 20))
   , let1 F3 "c0" (ld3 contact (co + u 17))
   -- B on the floor (the last body, static, its deltas zero) adds nothing; skip its terms and loads.
-  , .ifThen (eq (v "ob") (call "int" [.index (v "sizes") (u 0)] * u 32))
+  , .ifThen (eq (v "ob") (v "nb" * u 32))
       [ set (v "cv") (call "float3"
           [ rowA (v "cn") "ja0" (mem (v "c0") "x"), rowA (v "ct1") "ja1" (mem (v "c0") "y")
           , rowA (v "ct2") "ja2" (mem (v "c0") "z") ]) ]
@@ -270,7 +273,7 @@ def primal : List SlangStmt :=
          -- yet updated in this sweep (the same operations on the same values, so exact).
          , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
          , .ifThen (andE (gt (v "it") (u 0))
-               (orE (eq (v "other") (call "int" [.index (v "sizes") (u 0)])) (gt (v "other") (v "i"))))
+               (orE (eq (v "other") (v "nb")) (gt (v "other") (v "i"))))
              [set (v "cv") (ld3 cache (v "ci" * u 3))] evaluateCv ] ++ evaluateForce
          ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
          ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
@@ -288,8 +291,8 @@ def primal : List SlangStmt :=
      ++ [let1 F4 "qn" (call "quatAdd" [v "q", v "xa"])]
      ++ st4 body (o + u 3) (v "qn")
      ++ [let1 F3 "dq" (call "quatDiff" [v "qn", ld4 body (o + u 7)])] ++ st3 body (o + u 20) (v "dq")
-     ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (param 4))
-                       (ge (dot (v "xa") (v "xa") * param 5 * param 5) (param 4)))
+     ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (pv 4))
+                       (ge (dot (v "xa") (v "xa") * pv 5 * pv 5) (pv 4)))
             [set (v "moved") (u 1)] [] ]
 where Bool' : SlangType := .scalar .bool
 
@@ -300,18 +303,18 @@ def dual : List SlangStmt :=
   ++ st3 cache (v "c" * u 3) (v "cv")
   ++ st3 contact (co + u 23) (v "fr")
   ++ [ .ifThen (lt (mem (v "fr") "x") (f 0.0))
-        [set (contact (co + u 20)) (call "min" [contact (co + u 20) + param 1 * call "abs" [mem (v "cv") "x"], param 2])] []
+        [set (contact (co + u 20)) (call "min" [contact (co + u 20) + pv 1 * call "abs" [mem (v "cv") "x"], pv 2])] []
      , .ifThen (le (v "scale") (v "bound"))
-        [ set (contact (co + u 21)) (call "min" [contact (co + u 21) + param 1 * call "abs" [mem (v "cv") "y"], param 2])
-        , set (contact (co + u 22)) (call "min" [contact (co + u 22) + param 1 * call "abs" [mem (v "cv") "z"], param 2])
+        [ set (contact (co + u 21)) (call "min" [contact (co + u 21) + pv 1 * call "abs" [mem (v "cv") "y"], pv 2])
+        , set (contact (co + u 22)) (call "min" [contact (co + u 22) + pv 1 * call "abs" [mem (v "cv") "z"], pv 2])
         , set (contact (co + u 26)) (sel (lt (call "sqrt" [mem (v "cv") "y" * mem (v "cv") "y"
-            + mem (v "cv") "z" * mem (v "cv") "z"]) (param 3)) (f 1.0) (f 0.0)) ] [] ]
+            + mem (v "cv") "z" * mem (v "cv") "z"]) (pv 3)) (f 1.0) (f 0.0)) ] [] ]
 
 /-- The body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2) by counting sort, in contact order. -/
 def csr : List SlangStmt :=
   let off (i : E) : E := .index (v "offsets") i
   let cur (i : E) : E := .index (v "cursor") i
-  let bodies := call "int" [.index (v "sizes") (u 0)]
+  let bodies := v "nb"
   let ends (c : E) : List SlangStmt :=
     [ let1 U "ca" (call "int" [contact (c * u 46)]), let1 U "cb" (call "int" [contact (c * u 46 + u 1)]) ]
   [ .forCount "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
@@ -327,15 +330,15 @@ def csr : List SlangStmt :=
     first guess, all as changes from the step start. -/
 def beginStep : List SlangStmt :=
   let o := v "o"
-  let dt := param 6
+  let dt := pv 6
   [ let1 U "o" (v "i" * u 32)
   , let1 F4 "q" (ld4 body (o + u 3))
   , let1 F3 "vl" (ld3 body (o + u 24))
   , let1 F3 "va" (ld3 body (o + u 27))
   , let1 F "accel" ((mem (v "vl") "y" - body (o + u 30)) / dt)
-  , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [param 7]]])
+  , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [pv 7]]])
   , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
-  , let1 F3 "gv" (call "float3" [f 0.0, param 7, f 0.0]) ]
+  , let1 F3 "gv" (call "float3" [f 0.0, pv 7, f 0.0]) ]
   ++ st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
   ++ [let1 F4 "qi" (call "quatAdd" [v "q", v "va" * dt])]
   ++ st4 body (o + u 14) (v "qi")
@@ -347,27 +350,29 @@ def beginStep : List SlangStmt :=
 def endStep : List SlangStmt :=
   let o := v "o"
   [ let1 U "o" (v "i" * u 32) ]
-  ++ st3 body (o + u 24) (ld3 body o * (f 1.0 / param 6))
-  ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / param 6))]
+  ++ st3 body (o + u 24) (ld3 body o * (f 1.0 / pv 6))
+  ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / pv 6))]
   ++ st3 body (o + u 27) (v "w")
 
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
+      (let1 U "nb" (call "int" [.index (v "sizes") (u 0)])
+        :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
       csr ++
-      [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) beginStep
-      , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
+      [ .forCount "i" (u 0) (v "nb") beginStep
+      , .forCount "i" (u 0) (v "nb" + u 1)
           (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
             :: st3 body (v "i" * u 32 + u 20) (v "d0"))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (call "int" [.index (v "sizes") (u 2)])) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
-          , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) primal
+          , .forCount "i" (u 0) (v "nb") primal
           , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) dual
           , set (v "it") (v "it" + u 1) ]
-      , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) endStep
+      , .forCount "i" (u 0) (v "nb") endStep
       , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
