@@ -318,11 +318,11 @@ def csr : List SlangStmt :=
   let ends (c : E) : List SlangStmt :=
     [ let1 U "ca" (call "int" [contact (c * u 46)]), let1 U "cb" (call "int" [contact (c * u 46 + u 1)]) ]
   [ .forCount "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
-  , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) (ends (v "c") ++
+  , .forCount "c" (u 0) (v "nc") (ends (v "c") ++
       [ set (off (v "ca" + u 1)) (off (v "ca" + u 1) + u 1), set (off (v "cb" + u 1)) (off (v "cb" + u 1) + u 1) ])
   , .forCount "i" (u 0) (bodies + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
   , .forCount "i" (u 0) (bodies + u 2) [set (cur (v "i")) (off (v "i"))]
-  , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) (ends (v "c") ++
+  , .forCount "c" (u 0) (v "nc") (ends (v "c") ++
       [ set (.index (v "list") (cur (v "ca"))) (v "c"), set (cur (v "ca")) (cur (v "ca") + u 1)
       , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
 
@@ -359,6 +359,8 @@ def mainFn : SlangFunctionDecl :=
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
       (let1 U "nb" (call "int" [.index (v "sizes") (u 0)])
+        :: let1 U "nc" (call "int" [.index (v "sizes") (u 1)])
+        :: let1 U "ni" (call "int" [.index (v "sizes") (u 2)])
         :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
       csr ++
       [ .forCount "i" (u 0) (v "nb") beginStep
@@ -367,10 +369,10 @@ def mainFn : SlangFunctionDecl :=
             :: st3 body (v "i" * u 32 + u 20) (v "d0"))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
-      , .whileLoop (andE (lt (v "it") (call "int" [.index (v "sizes") (u 2)])) (eq (v "moved") (u 1)))
+      , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
           , .forCount "i" (u 0) (v "nb") primal
-          , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) dual
+          , .forCount "c" (u 0) (v "nc") dual
           , set (v "it") (v "it" + u 1) ]
       , .forCount "i" (u 0) (v "nb") endStep
       , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
