@@ -93,25 +93,37 @@ def quatAddFn : SlangFunctionDecl :=
 /-- One contact's constraint value cv (Taylor form about the step start) and clamped force fr, with its friction
     scale and bound, for the record at `co`. Inlined into both sweeps, so the basis (cn, ct1, ct2), the angular
     Jacobian rows (ja0..2, jb0..2) and the penalty (pen) it loads serve the primal stamp too. -/
-def evaluate : List SlangStmt :=
+def cache (i : E) : E := .index (v "cvc") i
+
+/-- The constraint value cv of the record at `co` from the body deltas (Taylor form about the step start). -/
+def evaluateCv : List SlangStmt :=
   let co := v "co"
   let row (j : E) (ja jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - param 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
-  [ let1 U "oa" (call "int" [contact co] * u 32)
-  , let1 U "ob" (call "int" [contact (co + u 1)] * u 32)
-  , let1 F3 "dla" (ld3 body (v "oa"))
+  [ let1 F3 "dla" (ld3 body (v "oa"))
   , let1 F3 "dlb" (ld3 body (v "ob"))
   , let1 F3 "daa" (ld3 body (v "oa" + u 20))
   , let1 F3 "dab" (ld3 body (v "ob" + u 20))
+  , let1 F3 "c0" (ld3 contact (co + u 17))
+  , set (v "cv") (call "float3"
+      [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
+      , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
+      , row (v "ct2") "ja2" "jb2" (mem (v "c0") "z") ]) ]
+
+/-- The record's ends and Jacobian rows, which the force and the primal stamp share. -/
+def evaluateHead : List SlangStmt :=
+  let co := v "co"
+  [ let1 U "oa" (call "int" [contact co] * u 32)
+  , let1 U "ob" (call "int" [contact (co + u 1)] * u 32)
   , let1 F3 "cn" (ld3 contact (co + u 2)), let1 F3 "ct1" (ld3 contact (co + u 5)), let1 F3 "ct2" (ld3 contact (co + u 8))
   , let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
   , let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
-  , let1 F3 "c0" (ld3 contact (co + u 17))
-  , let1 F3 "cv" (call "float3"
-      [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
-      , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
-      , row (v "ct2") "ja2" "jb2" (mem (v "c0") "z") ])
-  , let1 F3 "pen" (ld3 contact (co + u 20))
+  , let1 F3 "cv" (f 0.0) ]
+
+/-- The clamped force fr of the record at `co` from cv, with its friction scale and bound. -/
+def evaluateForce : List SlangStmt :=
+  let co := v "co"
+  [ let1 F3 "pen" (ld3 contact (co + u 20))
   , let1 F3 "l" (ld3 contact (co + u 23))
   , let1 F "fn" (call "min" [mem (v "pen") "x" * mem (v "cv") "x" + mem (v "l") "x", f 0.0])
   , let1 F "f1" (mem (v "pen") "y" * mem (v "cv") "y" + mem (v "l") "y")
@@ -121,6 +133,9 @@ def evaluate : List SlangStmt :=
   , .ifThen (andE (gt (v "scale") (v "bound")) (gt (v "scale") (f 0.0)))
       [ set (v "f1") (v "f1" * (v "bound" / v "scale")), set (v "f2") (v "f2" * (v "bound" / v "scale")) ] []
   , let1 F3 "fr" (call "float3" [v "fn", v "f1", v "f2"]) ]
+
+/-- One contact's constraint value cv and clamped force fr, with its friction scale and bound. -/
+def evaluate : List SlangStmt := evaluateHead ++ evaluateCv ++ evaluateForce
 
 /-- The 6x6 system's entries: lower triangles of the linear (l) and angular (a) blocks, the angular-by-linear
     block (c), as the Lean engine and the demo keep them. -/
@@ -194,9 +209,16 @@ def primal : List SlangStmt :=
   ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
      , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
      , .forCount "k" (call "int" [.index (v "offsets") (v "i")]) (call "int" [.index (v "offsets") (v "i" + u 1)]) (
-         [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46) ] ++ evaluate ++
+         [ let1 U "ci" (call "int" [.index (v "list") (v "k")])
+         , let1 U "co" (v "ci" * u 46) ] ++ evaluateHead ++
          [ let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
-         , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0))) ]
+         , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0)))
+         -- Past the first sweep, cv is the dual's own when neither end moved since: the other end is static or not
+         -- yet updated in this sweep (the same operations on the same values, so exact).
+         , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
+         , .ifThen (andE (gt (v "it") (u 0))
+               (orE (eq (v "other") (call "int" [.index (v "sizes") (u 0)])) (gt (v "other") (v "i"))))
+             [set (v "cv") (ld3 cache (v "ci" * u 3))] evaluateCv ] ++ evaluateForce
          ++ ([("cn", "ja0", "jb0"), ("ct1", "ja1", "jb1"), ("ct2", "ja2", "jb2")].zip (List.range 3)).foldr
               (fun ((j, ja, jb), r) acc =>
                 stamp (v j * v "sg") (sel (v "isA") (v ja) (v jb) * v "sg") (comp (v "pen") r) (comp (v "fr") r) ++ acc) [])
@@ -216,6 +238,7 @@ where Bool' : SlangType := .scalar .bool
 def dual : List SlangStmt :=
   let co := v "co"
   [ let1 U "co" (v "c" * u 46) ] ++ evaluate
+  ++ st3 cache (v "c" * u 3) (v "cv")
   ++ st3 contact (co + u 23) (v "fr")
   ++ [ .ifThen (lt (mem (v "fr") "x") (f 0.0))
         [set (contact (co + u 20)) (call "min" [contact (co + u 20) + param 1 * call "abs" [mem (v "cv") "x"], param 2])] []
@@ -290,7 +313,8 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
-                 bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U) ]
+                 bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
+                 bnd 7 "cvc" (.rwBuf F) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang
