@@ -95,6 +95,11 @@ def quatAddFn : SlangFunctionDecl :=
       , let1 F "inv" (f 1.0 / call "sqrt" [v "w" * v "w" + v "x" * v "x" + v "y" * v "y" + v "z" * v "z"])
       , .retExpr (call "float4" [v "w" * v "inv", v "x" * v "inv", v "y" * v "inv", v "z" * v "inv"]) ] }
 
+/-- A counted loop whose index is an int: LeanSlang's loop variable is a uint, and a uint index costs a
+    zero-extension (slli, srli) per address on RV64. -/
+def forI (name : String) (lo hi : E) (body : List SlangStmt) : SlangStmt :=
+  .forCount s!"{name}_u" lo hi (let1 U name (call "int" [v s!"{name}_u"]) :: body)
+
 /-- One contact's constraint value cv (Taylor form about the step start) and clamped force fr, with its friction
     scale and bound, for the record at `co`. Inlined into both sweeps, so the basis (cn, ct1, ct2), the angular
     Jacobian rows (ja0..2, jb0..2) and the penalty (pen) it loads serve the primal stamp too. -/
@@ -253,7 +258,7 @@ def stampPass (names : List String) (grad : Option String) : SlangStmt :=
     ++ (if names.any (fun n => n.startsWith "l" || n.startsWith "c") || grad == some "bl" then
          [ let1 F3 "cn" (ld3 contact (v "co" + u 2)), let1 F3 "ct1" (ld3 contact (v "co" + u 5))
          , let1 F3 "ct2" (ld3 contact (v "co" + u 8)) ] else [])
-  .forCount "k" (v "k0") (v "k1") (loads ++ stampEntries names grad)
+  forI "k" (v "k0") (v "k1") (loads ++ stampEntries names grad)
 
 /-- The primal update of body i (Eqs. 4-6). -/
 def primal : List SlangStmt :=
@@ -270,7 +275,7 @@ def primal : List SlangStmt :=
      , let1 U "k1" (call "int" [.index (v "offsets") (v "i" + u 1)])
      , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
      -- Pass 1: each contact's force; its stiffness and signed force go to the scratch `kf` (one slot per list entry).
-     , .forCount "k" (v "k0") (v "k1") (
+     , forI "k" (v "k0") (v "k1") (
          [ let1 U "ci" (call "int" [.index (v "list") (v "k")])
          , let1 U "co" (v "ci" * u 46) ] ++ evaluateHead ++
          [ let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
@@ -323,12 +328,12 @@ def csr : List SlangStmt :=
   let bodies := v "nb"
   let ends (c : E) : List SlangStmt :=
     [ let1 U "ca" (call "int" [contact (c * u 46)]), let1 U "cb" (call "int" [contact (c * u 46 + u 1)]) ]
-  [ .forCount "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
-  , .forCount "c" (u 0) (v "nc") (ends (v "c") ++
+  [ forI "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
+  , forI "c" (u 0) (v "nc") (ends (v "c") ++
       [ set (off (v "ca" + u 1)) (off (v "ca" + u 1) + u 1), set (off (v "cb" + u 1)) (off (v "cb" + u 1) + u 1) ])
-  , .forCount "i" (u 0) (bodies + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
-  , .forCount "i" (u 0) (bodies + u 2) [set (cur (v "i")) (off (v "i"))]
-  , .forCount "c" (u 0) (v "nc") (ends (v "c") ++
+  , forI "i" (u 0) (bodies + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
+  , forI "i" (u 0) (bodies + u 2) [set (cur (v "i")) (off (v "i"))]
+  , forI "c" (u 0) (v "nc") (ends (v "c") ++
       [ set (.index (v "list") (cur (v "ca"))) (v "c"), set (cur (v "ca")) (cur (v "ca") + u 1)
       , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
 
@@ -369,18 +374,18 @@ def mainFn : SlangFunctionDecl :=
         :: let1 U "ni" (call "int" [.index (v "sizes") (u 2)])
         :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
       csr ++
-      [ .forCount "i" (u 0) (v "nb") beginStep
-      , .forCount "i" (u 0) (v "nb" + u 1)
+      [ forI "i" (u 0) (v "nb") beginStep
+      , forI "i" (u 0) (v "nb" + u 1)
           (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
             :: st3 body (v "i" * u 32 + u 20) (v "d0"))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
-          , .forCount "i" (u 0) (v "nb") primal
-          , .forCount "c" (u 0) (v "nc") dual
+          , forI "i" (u 0) (v "nb") primal
+          , forI "c" (u 0) (v "nc") dual
           , set (v "it") (v "it" + u 1) ]
-      , .forCount "i" (u 0) (v "nb") endStep
+      , forI "i" (u 0) (v "nb") endStep
       , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
