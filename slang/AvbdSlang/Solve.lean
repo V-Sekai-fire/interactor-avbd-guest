@@ -287,7 +287,7 @@ def primal : List SlangStmt :=
      ++ st3 body o (v "dl" + v "xl")
      ++ [let1 F4 "qn" (call "quatAdd" [v "q", v "xa"])]
      ++ st4 body (o + u 3) (v "qn")
-     ++ st3 body (o + u 20) (call "quatDiff" [v "qn", ld4 body (o + u 7)])
+     ++ [let1 F3 "dq" (call "quatDiff" [v "qn", ld4 body (o + u 7)])] ++ st3 body (o + u 20) (v "dq")
      ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (param 4))
                        (ge (dot (v "xa") (v "xa") * param 5 * param 5) (param 4)))
             [set (v "moved") (u 1)] [] ]
@@ -337,17 +337,19 @@ def beginStep : List SlangStmt :=
   , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
   , let1 F3 "gv" (call "float3" [f 0.0, param 7, f 0.0]) ]
   ++ st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
-  ++ st4 body (o + u 14) (call "quatAdd" [v "q", v "va" * dt])
+  ++ [let1 F4 "qi" (call "quatAdd" [v "q", v "va" * dt])]
+  ++ st4 body (o + u 14) (v "qi")
   ++ st4 body (o + u 7) (v "q")
   ++ st3 body o (v "vl" * dt + v "gv" * (v "weight" * dt * dt))
-  ++ st4 body (o + u 3) (call "quatAdd" [v "q", v "va" * dt])
+  ++ st4 body (o + u 3) (v "qi")
 
 /-- Velocities of body i from its pose change (BDF1). -/
 def endStep : List SlangStmt :=
   let o := v "o"
   [ let1 U "o" (v "i" * u 32) ]
   ++ st3 body (o + u 24) (ld3 body o * (f 1.0 / param 6))
-  ++ st3 body (o + u 27) (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / param 6))
+  ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / param 6))]
+  ++ st3 body (o + u 27) (v "w")
 
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
@@ -356,7 +358,8 @@ def mainFn : SlangFunctionDecl :=
       csr ++
       [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) beginStep
       , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
-          (st3 body (v "i" * u 32 + u 20) (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)]))
+          (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
+            :: st3 body (v "i" * u 32 + u 20) (v "d0"))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
       , .whileLoop (andE (lt (v "it") (call "int" [.index (v "sizes") (u 2)])) (eq (v "moved") (u 1)))
