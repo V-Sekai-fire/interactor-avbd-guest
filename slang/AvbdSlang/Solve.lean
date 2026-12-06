@@ -14,7 +14,7 @@ position change, rotation, step-start rotation, inertial target change and rotat
 moment over dt², and its rotation change since the step start (kept so each contact need not recompute it). The host keeps the absolute double positions and adds the deltas back.
 
 Buffers: `body` 24 floats per body (the static floor last), `contact` the host's 46-float contact records,
-`offsets` and `list` the body-to-contact CSR, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
+`offsets`, `list` and `cursor` scratch for the body-to-contact CSR the kernel builds, `sizes` (bodies, contacts, iterations), `params` (alpha, beta,
 penalty max, stick threshold, squared wire quantum, cube bound).
 -/
 
@@ -229,10 +229,27 @@ def dual : List SlangStmt :=
         , set (contact (co + u 26)) (sel (lt (call "sqrt" [mem (v "cv") "y" * mem (v "cv") "y"
             + mem (v "cv") "z" * mem (v "cv") "z"]) (param 3)) (f 1.0) (f 0.0)) ] [] ]
 
+/-- The body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2) by counting sort, in contact order. -/
+def csr : List SlangStmt :=
+  let off (i : E) : E := .index (v "offsets") i
+  let cur (i : E) : E := .index (v "cursor") i
+  let bodies := call "int" [.index (v "sizes") (u 0)]
+  let ends (c : E) : List SlangStmt :=
+    [ let1 U "ca" (call "int" [contact (c * u 46)]), let1 U "cb" (call "int" [contact (c * u 46 + u 1)]) ]
+  [ .forCount "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
+  , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) (ends (v "c") ++
+      [ set (off (v "ca" + u 1)) (off (v "ca" + u 1) + u 1), set (off (v "cb" + u 1)) (off (v "cb" + u 1) + u 1) ])
+  , .forCount "i" (u 0) (bodies + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
+  , .forCount "i" (u 0) (bodies + u 2) [set (cur (v "i")) (off (v "i"))]
+  , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) (ends (v "c") ++
+      [ set (.index (v "list") (cur (v "ca"))) (v "c"), set (cur (v "ca")) (cur (v "ca") + u 1)
+      , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
+
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
+      csr ++
       [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
           (st3 body (v "i" * u 24 + u 20) (call "quatDiff" [ld4 body (v "i" * u 24 + u 3), ld4 body (v "i" * u 24 + u 7)]))
       , let1 U "it" (u 0)
@@ -248,8 +265,8 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
   { name, type := t, binding := some n, space := some 0 }
 
 def solveModule : SlangShaderModule :=
-  { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.roBuf U),
-                 bnd 3 "list" (.roBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F) ]
+  { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
+                 bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U) ]
     functions := [quatDiffFn, quatAddFn, evaluateFn, mainFn] }
 
 end AvbdSlang

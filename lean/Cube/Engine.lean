@@ -731,7 +731,7 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (count contacts iterations : USize)
-  (offsets list : @& Array Nat) (params : @& FloatArray) : FloatArray
+  (params : @& FloatArray) : FloatArray
 
 def kernelParams (beta : Float) : FloatArray := ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND]⟩
 
@@ -767,29 +767,29 @@ def step (w : World) : World := Id.run do
   let built := buildContacts g.s w.s count.toUSize w.contacts.toUSize contacts.toUSize
     (contactParams w.margin w.penaltyMin)
   let mut s := forRange (beginStep w.gravity) 0 count built
-  -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2).
-  let mut counts := Array.replicate (count + 2) 0
-  for c in [0:contacts] do
-    let o := bodyEnd + c * CS
-    counts := counts.modify (toIndex (s.get! o)) (· + 1)
-    counts := counts.modify (toIndex (s.get! (o + 1))) (· + 1)
-  let mut offsets := Array.replicate (count + 2) 0
-  for i in [0:count + 1] do
-    offsets := offsets.set! (i + 1) (offsets[i]! + counts[i]!)
-  let mut cursor := offsets
-  let mut list := Array.replicate (offsets[count + 1]!) 0
-  for c in [0:contacts] do
-    let o := bodyEnd + c * CS
-    let a := toIndex (s.get! o)
-    let b := toIndex (s.get! (o + 1))
-    list := list.set! cursor[a]! c
-    cursor := cursor.modify a (· + 1)
-    list := list.set! cursor[b]! c
-    cursor := cursor.modify b (· + 1)
   -- Jolt stops iterating once an iteration applies no impulse; here once no body moved a wire quantum (1 um).
   if w.kernel then
-    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize offsets list (kernelParams w.beta)
+    s := avbdSolve s count.toUSize contacts.toUSize w.iterations.toUSize (kernelParams w.beta)
   else
+    -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
+    let mut counts := Array.replicate (count + 2) 0
+    for c in [0:contacts] do
+      let o := bodyEnd + c * CS
+      counts := counts.modify (toIndex (s.get! o)) (· + 1)
+      counts := counts.modify (toIndex (s.get! (o + 1))) (· + 1)
+    let mut offsets := Array.replicate (count + 2) 0
+    for i in [0:count + 1] do
+      offsets := offsets.set! (i + 1) (offsets[i]! + counts[i]!)
+    let mut cursor := offsets
+    let mut list := Array.replicate (offsets[count + 1]!) 0
+    for c in [0:contacts] do
+      let o := bodyEnd + c * CS
+      let a := toIndex (s.get! o)
+      let b := toIndex (s.get! (o + 1))
+      list := list.set! cursor[a]! c
+      cursor := cursor.modify a (· + 1)
+      list := list.set! cursor[b]! c
+      cursor := cursor.modify b (· + 1)
     for _ in [0:w.iterations] do
       let before := s
       s := forRange (primal bodyEnd offsets list) 0 count s
