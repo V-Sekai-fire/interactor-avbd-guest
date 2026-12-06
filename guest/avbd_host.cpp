@@ -23,7 +23,7 @@ template <typename T> struct Grow {
 	T &operator[](size_t i) { return ptr[i]; }
 };
 Grow<float> body, contact, params;
-Grow<uint32_t> offsets, list, sizes;
+Grow<int32_t> offsets, list, sizes;
 }
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, size_t count, size_t contacts, size_t iterations,
@@ -50,10 +50,10 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, size_t count, size_t
 	size_t no = lean_array_size(offsetArray), nl = lean_array_size(listArray);
 	offsets.resize(no);
 	list.resize(nl + 1);
-	for (size_t i = 0; i < no; i++) offsets[i] = uint32_t(lean_unbox(lean_array_get_core(offsetArray, i)));
-	for (size_t i = 0; i < nl; i++) list[i] = uint32_t(lean_unbox(lean_array_get_core(listArray, i)));
+	for (size_t i = 0; i < no; i++) offsets[i] = int32_t(lean_unbox(lean_array_get_core(offsetArray, i)));
+	for (size_t i = 0; i < nl; i++) list[i] = int32_t(lean_unbox(lean_array_get_core(listArray, i)));
 	sizes.resize(4);
-	sizes[0] = uint32_t(count); sizes[1] = uint32_t(contacts); sizes[2] = uint32_t(iterations); sizes[3] = 0;
+	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts); sizes[2] = int32_t(iterations); sizes[3] = 0;
 	params.resize(6);
 	params[0] = float(p[1]); params[1] = float(p[2]); params[2] = float(p[3]); params[3] = float(p[4]);
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]);

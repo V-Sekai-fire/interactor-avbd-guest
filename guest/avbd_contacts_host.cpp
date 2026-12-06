@@ -25,7 +25,7 @@ template <typename T> struct Grow {
 	}
 };
 Grow<float> request, rotation, old, out, params;
-Grow<uint32_t> range, sizes;
+Grow<int32_t> range, sizes;
 }
 
 extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg oldState, size_t count, size_t oldContacts,
@@ -47,8 +47,8 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 			k[11 + j] = float(pa[j] - pb[j]);
 		}
 		k[14] = k[15] = 0;
-		range.ptr[r * 2] = uint32_t(q[11]);
-		range.ptr[r * 2 + 1] = uint32_t(q[12]);
+		range.ptr[r * 2] = int32_t(q[11]);
+		range.ptr[r * 2 + 1] = int32_t(q[12]);
 	}
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
@@ -58,7 +58,7 @@ extern "C" lean_obj_res cube_build_contacts(lean_obj_arg state, b_lean_obj_arg o
 	for (size_t i = 0; i < oldContacts * CONTACT; i++) old.ptr[i] = float(o[i]);
 	out.resize(requests * CONTACT + 1);
 	sizes.resize(1);
-	sizes.ptr[0] = uint32_t(requests);
+	sizes.ptr[0] = int32_t(requests);
 	const double *p = lean_float_array_cptr(paramArray);
 	params.resize(7);
 	for (int j = 0; j < 7; j++) params.ptr[j] = float(p[j]);

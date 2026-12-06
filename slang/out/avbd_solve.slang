@@ -3,11 +3,11 @@ RWStructuredBuffer<float> body;
 [[vk::binding(1, 0)]]
 RWStructuredBuffer<float> contact;
 [[vk::binding(2, 0)]]
-StructuredBuffer<uint> offsets;
+StructuredBuffer<int> offsets;
 [[vk::binding(3, 0)]]
-StructuredBuffer<uint> list;
+StructuredBuffer<int> list;
 [[vk::binding(4, 0)]]
-RWStructuredBuffer<uint> sizes;
+RWStructuredBuffer<int> sizes;
 [[vk::binding(5, 0)]]
 StructuredBuffer<float> params;
 
@@ -24,21 +24,21 @@ float4 quatAdd(float4 q, float3 d) {
   return float4((w * inv), (x * inv), (y * inv), (z * inv));
 }
 
-float3 evaluate(uint co, out float3 cv, out float scale, out float bound) {
-  uint oa = (uint(contact[co]) * 24u);
-  uint ob = (uint(contact[(co + 1u)]) * 24u);
-  float3 dla = float3(body[oa], body[(oa + 1u)], body[(oa + 2u)]);
-  float3 dlb = float3(body[ob], body[(ob + 1u)], body[(ob + 2u)]);
-  float3 daa = float3(body[(oa + 20u)], body[((oa + 20u) + 1u)], body[((oa + 20u) + 2u)]);
-  float3 dab = float3(body[(ob + 20u)], body[((ob + 20u) + 1u)], body[((ob + 20u) + 2u)]);
-  float3 c0 = float3(contact[(co + 17u)], contact[((co + 17u) + 1u)], contact[((co + 17u) + 2u)]);
-  cv = float3((((((c0.x * (1.000000 - params[0u])) + dot(float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]), dla)) + dot(float3(contact[(co + 28u)], contact[((co + 28u) + 1u)], contact[((co + 28u) + 2u)]), daa)) - dot(float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]), dlb)) - dot(float3(contact[(co + 37u)], contact[((co + 37u) + 1u)], contact[((co + 37u) + 2u)]), dab)), (((((c0.y * (1.000000 - params[0u])) + dot(float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]), dla)) + dot(float3(contact[(co + 31u)], contact[((co + 31u) + 1u)], contact[((co + 31u) + 2u)]), daa)) - dot(float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]), dlb)) - dot(float3(contact[(co + 40u)], contact[((co + 40u) + 1u)], contact[((co + 40u) + 2u)]), dab)), (((((c0.z * (1.000000 - params[0u])) + dot(float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]), dla)) + dot(float3(contact[(co + 34u)], contact[((co + 34u) + 1u)], contact[((co + 34u) + 2u)]), daa)) - dot(float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]), dlb)) - dot(float3(contact[(co + 43u)], contact[((co + 43u) + 1u)], contact[((co + 43u) + 2u)]), dab)));
-  float3 k = float3(contact[(co + 20u)], contact[((co + 20u) + 1u)], contact[((co + 20u) + 2u)]);
-  float3 l = float3(contact[(co + 23u)], contact[((co + 23u) + 1u)], contact[((co + 23u) + 2u)]);
+float3 evaluate(int co, out float3 cv, out float scale, out float bound) {
+  int oa = (int(contact[co]) * 24);
+  int ob = (int(contact[(co + 1)]) * 24);
+  float3 dla = float3(body[oa], body[(oa + 1)], body[(oa + 2)]);
+  float3 dlb = float3(body[ob], body[(ob + 1)], body[(ob + 2)]);
+  float3 daa = float3(body[(oa + 20)], body[((oa + 20) + 1)], body[((oa + 20) + 2)]);
+  float3 dab = float3(body[(ob + 20)], body[((ob + 20) + 1)], body[((ob + 20) + 2)]);
+  float3 c0 = float3(contact[(co + 17)], contact[((co + 17) + 1)], contact[((co + 17) + 2)]);
+  cv = float3((((((c0.x * (1.000000 - params[0])) + dot(float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]), dla)) + dot(float3(contact[(co + 28)], contact[((co + 28) + 1)], contact[((co + 28) + 2)]), daa)) - dot(float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]), dlb)) - dot(float3(contact[(co + 37)], contact[((co + 37) + 1)], contact[((co + 37) + 2)]), dab)), (((((c0.y * (1.000000 - params[0])) + dot(float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]), dla)) + dot(float3(contact[(co + 31)], contact[((co + 31) + 1)], contact[((co + 31) + 2)]), daa)) - dot(float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]), dlb)) - dot(float3(contact[(co + 40)], contact[((co + 40) + 1)], contact[((co + 40) + 2)]), dab)), (((((c0.z * (1.000000 - params[0])) + dot(float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]), dla)) + dot(float3(contact[(co + 34)], contact[((co + 34) + 1)], contact[((co + 34) + 2)]), daa)) - dot(float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]), dlb)) - dot(float3(contact[(co + 43)], contact[((co + 43) + 1)], contact[((co + 43) + 2)]), dab)));
+  float3 k = float3(contact[(co + 20)], contact[((co + 20) + 1)], contact[((co + 20) + 2)]);
+  float3 l = float3(contact[(co + 23)], contact[((co + 23) + 1)], contact[((co + 23) + 2)]);
   float fn = min(((k.x * cv.x) + l.x), 0.000000);
   float f1 = ((k.y * cv.y) + l.y);
   float f2 = ((k.z * cv.z) + l.z);
-  bound = (abs(fn) * contact[(co + 27u)]);
+  bound = (abs(fn) * contact[(co + 27)]);
   scale = sqrt(((f1 * f1) + (f2 * f2)));
   if (((scale > bound) && (scale > 0.000000))) {
     f1 = (f1 * (bound / scale));
@@ -49,21 +49,21 @@ float3 evaluate(uint co, out float3 cv, out float scale, out float bound) {
 
 [shader("compute")] [numthreads(1, 1, 1)]
 void main(uint3 tid : SV_DispatchThreadID) {
-  for (uint i = 0u; i < (sizes[0u] + 1u); ++i) {
-    body[((i * 24u) + 20u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).x;
-    body[(((i * 24u) + 20u) + 1u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).y;
-    body[(((i * 24u) + 20u) + 2u)] = quatDiff(float4(body[((i * 24u) + 3u)], body[(((i * 24u) + 3u) + 1u)], body[(((i * 24u) + 3u) + 2u)], body[(((i * 24u) + 3u) + 3u)]), float4(body[((i * 24u) + 7u)], body[(((i * 24u) + 7u) + 1u)], body[(((i * 24u) + 7u) + 2u)], body[(((i * 24u) + 7u) + 3u)])).z;
+  for (uint i = 0; i < (int(sizes[0]) + 1); ++i) {
+    body[((i * 24) + 20)] = quatDiff(float4(body[((i * 24) + 3)], body[(((i * 24) + 3) + 1)], body[(((i * 24) + 3) + 2)], body[(((i * 24) + 3) + 3)]), float4(body[((i * 24) + 7)], body[(((i * 24) + 7) + 1)], body[(((i * 24) + 7) + 2)], body[(((i * 24) + 7) + 3)])).x;
+    body[(((i * 24) + 20) + 1)] = quatDiff(float4(body[((i * 24) + 3)], body[(((i * 24) + 3) + 1)], body[(((i * 24) + 3) + 2)], body[(((i * 24) + 3) + 3)]), float4(body[((i * 24) + 7)], body[(((i * 24) + 7) + 1)], body[(((i * 24) + 7) + 2)], body[(((i * 24) + 7) + 3)])).y;
+    body[(((i * 24) + 20) + 2)] = quatDiff(float4(body[((i * 24) + 3)], body[(((i * 24) + 3) + 1)], body[(((i * 24) + 3) + 2)], body[(((i * 24) + 3) + 3)]), float4(body[((i * 24) + 7)], body[(((i * 24) + 7) + 1)], body[(((i * 24) + 7) + 2)], body[(((i * 24) + 7) + 3)])).z;
   }
-  uint it = 0u;
-  uint moved = 1u;
-  while (((it < sizes[2u]) && (moved == 1u))) {
-    moved = 0u;
-    for (uint i = 0u; i < sizes[0u]; ++i) {
-      uint o = (i * 24u);
-      float3 dl = float3(body[o], body[(o + 1u)], body[(o + 2u)]);
-      float4 q = float4(body[(o + 3u)], body[((o + 3u) + 1u)], body[((o + 3u) + 2u)], body[((o + 3u) + 3u)]);
-      float ml = body[(o + 18u)];
-      float ma = body[(o + 19u)];
+  int it = 0;
+  int moved = 1;
+  while (((it < int(sizes[2])) && (moved == 1))) {
+    moved = 0;
+    for (uint i = 0; i < int(sizes[0]); ++i) {
+      int o = (i * 24);
+      float3 dl = float3(body[o], body[(o + 1)], body[(o + 2)]);
+      float4 q = float4(body[(o + 3)], body[((o + 3) + 1)], body[((o + 3) + 2)], body[((o + 3) + 3)]);
+      float ml = body[(o + 18)];
+      float ma = body[(o + 19)];
       float l00 = ml;
       float l10 = 0.000000;
       float l11 = ml;
@@ -85,86 +85,86 @@ void main(uint3 tid : SV_DispatchThreadID) {
       float c20 = 0.000000;
       float c21 = 0.000000;
       float c22 = 0.000000;
-      float3 bl = ((dl - float3(body[(o + 11u)], body[((o + 11u) + 1u)], body[((o + 11u) + 2u)])) * ml);
-      float3 ba = (quatDiff(q, float4(body[(o + 14u)], body[((o + 14u) + 1u)], body[((o + 14u) + 2u)], body[((o + 14u) + 3u)])) * ma);
-      for (uint k = offsets[i]; k < offsets[(i + 1u)]; ++k) {
-        uint co = (list[k] * 46u);
+      float3 bl = ((dl - float3(body[(o + 11)], body[((o + 11) + 1)], body[((o + 11) + 2)])) * ml);
+      float3 ba = (quatDiff(q, float4(body[(o + 14)], body[((o + 14) + 1)], body[((o + 14) + 2)], body[((o + 14) + 3)])) * ma);
+      for (uint k = int(offsets[i]); k < int(offsets[(i + 1)]); ++k) {
+        int co = (int(list[k]) * 46);
         float3 cv = 0.000000;
         float scale = 0.000000;
         float bound = 0.000000;
         float3 fr = evaluate(co, cv, scale, bound);
-        bool isA = (uint(contact[co]) == i);
+        bool isA = (int(contact[co]) == i);
         float sg = (isA ? 1.000000 : -1.000000);
-        uint jo = (isA ? 28u : 37u);
-        l00 = (l00 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        l10 = (l10 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        l11 = (l11 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y)));
-        l20 = (l20 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        l21 = (l21 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y)));
-        l22 = (l22 + (contact[(co + 20u)] * ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z)));
-        a00 = (a00 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x)));
-        a10 = (a10 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x)));
-        a11 = (a11 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y)));
-        a20 = (a20 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x)));
-        a21 = (a21 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y)));
-        a22 = (a22 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z)));
-        c00 = (c00 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        c01 = (c01 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y)));
-        c02 = (c02 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).x * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z)));
-        c10 = (c10 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        c11 = (c11 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y)));
-        c12 = (c12 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).y * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z)));
-        c20 = (c20 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).x)));
-        c21 = (c21 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).y)));
-        c22 = (c22 + (contact[(co + 20u)] * ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg).z * (float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg).z)));
-        bl = (bl + ((float3(contact[(co + 2u)], contact[((co + 2u) + 1u)], contact[((co + 2u) + 2u)]) * sg) * fr.x));
-        ba = (ba + ((float3(contact[((co + jo) + 0u)], contact[(((co + jo) + 0u) + 1u)], contact[(((co + jo) + 0u) + 2u)]) * sg) * fr.x));
-        l00 = (l00 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        l10 = (l10 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        l11 = (l11 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y)));
-        l20 = (l20 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        l21 = (l21 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y)));
-        l22 = (l22 + (contact[(co + 21u)] * ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z)));
-        a00 = (a00 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x)));
-        a10 = (a10 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x)));
-        a11 = (a11 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y)));
-        a20 = (a20 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x)));
-        a21 = (a21 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y)));
-        a22 = (a22 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z)));
-        c00 = (c00 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        c01 = (c01 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y)));
-        c02 = (c02 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).x * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z)));
-        c10 = (c10 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        c11 = (c11 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y)));
-        c12 = (c12 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).y * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z)));
-        c20 = (c20 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).x)));
-        c21 = (c21 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).y)));
-        c22 = (c22 + (contact[(co + 21u)] * ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg).z * (float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg).z)));
-        bl = (bl + ((float3(contact[(co + 5u)], contact[((co + 5u) + 1u)], contact[((co + 5u) + 2u)]) * sg) * fr.y));
-        ba = (ba + ((float3(contact[((co + jo) + 3u)], contact[(((co + jo) + 3u) + 1u)], contact[(((co + jo) + 3u) + 2u)]) * sg) * fr.y));
-        l00 = (l00 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        l10 = (l10 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        l11 = (l11 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y)));
-        l20 = (l20 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        l21 = (l21 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y)));
-        l22 = (l22 + (contact[(co + 22u)] * ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z)));
-        a00 = (a00 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x)));
-        a10 = (a10 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x)));
-        a11 = (a11 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y)));
-        a20 = (a20 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x)));
-        a21 = (a21 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y)));
-        a22 = (a22 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z)));
-        c00 = (c00 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        c01 = (c01 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y)));
-        c02 = (c02 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).x * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z)));
-        c10 = (c10 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        c11 = (c11 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y)));
-        c12 = (c12 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).y * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z)));
-        c20 = (c20 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).x)));
-        c21 = (c21 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).y)));
-        c22 = (c22 + (contact[(co + 22u)] * ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg).z * (float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg).z)));
-        bl = (bl + ((float3(contact[(co + 8u)], contact[((co + 8u) + 1u)], contact[((co + 8u) + 2u)]) * sg) * fr.z));
-        ba = (ba + ((float3(contact[((co + jo) + 6u)], contact[(((co + jo) + 6u) + 1u)], contact[(((co + jo) + 6u) + 2u)]) * sg) * fr.z));
+        int jo = (isA ? 28 : 37);
+        l00 = (l00 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        l10 = (l10 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        l11 = (l11 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y)));
+        l20 = (l20 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        l21 = (l21 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y)));
+        l22 = (l22 + (contact[(co + 20)] * ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z)));
+        a00 = (a00 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x)));
+        a10 = (a10 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x)));
+        a11 = (a11 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y)));
+        a20 = (a20 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x)));
+        a21 = (a21 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y)));
+        a22 = (a22 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z)));
+        c00 = (c00 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        c01 = (c01 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y)));
+        c02 = (c02 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).x * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z)));
+        c10 = (c10 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        c11 = (c11 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y)));
+        c12 = (c12 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).y * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z)));
+        c20 = (c20 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).x)));
+        c21 = (c21 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).y)));
+        c22 = (c22 + (contact[(co + 20)] * ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg).z * (float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg).z)));
+        bl = (bl + ((float3(contact[(co + 2)], contact[((co + 2) + 1)], contact[((co + 2) + 2)]) * sg) * fr.x));
+        ba = (ba + ((float3(contact[((co + jo) + 0)], contact[(((co + jo) + 0) + 1)], contact[(((co + jo) + 0) + 2)]) * sg) * fr.x));
+        l00 = (l00 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        l10 = (l10 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        l11 = (l11 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y)));
+        l20 = (l20 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        l21 = (l21 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y)));
+        l22 = (l22 + (contact[(co + 21)] * ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z)));
+        a00 = (a00 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x)));
+        a10 = (a10 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x)));
+        a11 = (a11 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y)));
+        a20 = (a20 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x)));
+        a21 = (a21 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y)));
+        a22 = (a22 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z)));
+        c00 = (c00 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        c01 = (c01 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y)));
+        c02 = (c02 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).x * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z)));
+        c10 = (c10 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        c11 = (c11 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y)));
+        c12 = (c12 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).y * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z)));
+        c20 = (c20 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).x)));
+        c21 = (c21 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).y)));
+        c22 = (c22 + (contact[(co + 21)] * ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg).z * (float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg).z)));
+        bl = (bl + ((float3(contact[(co + 5)], contact[((co + 5) + 1)], contact[((co + 5) + 2)]) * sg) * fr.y));
+        ba = (ba + ((float3(contact[((co + jo) + 3)], contact[(((co + jo) + 3) + 1)], contact[(((co + jo) + 3) + 2)]) * sg) * fr.y));
+        l00 = (l00 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        l10 = (l10 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        l11 = (l11 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y)));
+        l20 = (l20 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        l21 = (l21 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y)));
+        l22 = (l22 + (contact[(co + 22)] * ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z)));
+        a00 = (a00 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x)));
+        a10 = (a10 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x)));
+        a11 = (a11 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y)));
+        a20 = (a20 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x)));
+        a21 = (a21 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y)));
+        a22 = (a22 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z)));
+        c00 = (c00 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        c01 = (c01 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y)));
+        c02 = (c02 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).x * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z)));
+        c10 = (c10 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        c11 = (c11 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y)));
+        c12 = (c12 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).y * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z)));
+        c20 = (c20 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).x)));
+        c21 = (c21 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).y)));
+        c22 = (c22 + (contact[(co + 22)] * ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg).z * (float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg).z)));
+        bl = (bl + ((float3(contact[(co + 8)], contact[((co + 8) + 1)], contact[((co + 8) + 2)]) * sg) * fr.z));
+        ba = (ba + ((float3(contact[((co + jo) + 6)], contact[(((co + jo) + 6) + 1)], contact[(((co + jo) + 6) + 2)]) * sg) * fr.z));
       }
       float L21 = (l10 / l00);
       float L31 = (l20 / l00);
@@ -202,39 +202,39 @@ void main(uint3 tid : SV_DispatchThreadID) {
       float3 xl = float3(xl0, xl1, xl2);
       float3 xa = float3(xa0, xa1, xa2);
       body[o] = (dl + xl).x;
-      body[(o + 1u)] = (dl + xl).y;
-      body[(o + 2u)] = (dl + xl).z;
+      body[(o + 1)] = (dl + xl).y;
+      body[(o + 2)] = (dl + xl).z;
       float4 qn = quatAdd(q, xa);
-      body[(o + 3u)] = qn.x;
-      body[((o + 3u) + 1u)] = qn.y;
-      body[((o + 3u) + 2u)] = qn.z;
-      body[((o + 3u) + 3u)] = qn.w;
-      body[(o + 20u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).x;
-      body[((o + 20u) + 1u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).y;
-      body[((o + 20u) + 2u)] = quatDiff(qn, float4(body[(o + 7u)], body[((o + 7u) + 1u)], body[((o + 7u) + 2u)], body[((o + 7u) + 3u)])).z;
-      if (((dot(xl, xl) >= params[4u]) || (((dot(xa, xa) * params[5u]) * params[5u]) >= params[4u]))) {
-        moved = 1u;
+      body[(o + 3)] = qn.x;
+      body[((o + 3) + 1)] = qn.y;
+      body[((o + 3) + 2)] = qn.z;
+      body[((o + 3) + 3)] = qn.w;
+      body[(o + 20)] = quatDiff(qn, float4(body[(o + 7)], body[((o + 7) + 1)], body[((o + 7) + 2)], body[((o + 7) + 3)])).x;
+      body[((o + 20) + 1)] = quatDiff(qn, float4(body[(o + 7)], body[((o + 7) + 1)], body[((o + 7) + 2)], body[((o + 7) + 3)])).y;
+      body[((o + 20) + 2)] = quatDiff(qn, float4(body[(o + 7)], body[((o + 7) + 1)], body[((o + 7) + 2)], body[((o + 7) + 3)])).z;
+      if (((dot(xl, xl) >= params[4]) || (((dot(xa, xa) * params[5]) * params[5]) >= params[4]))) {
+        moved = 1;
       }
     }
-    for (uint c = 0u; c < sizes[1u]; ++c) {
-      uint co = (c * 46u);
+    for (uint c = 0; c < int(sizes[1]); ++c) {
+      int co = (c * 46);
       float3 cv = 0.000000;
       float scale = 0.000000;
       float bound = 0.000000;
       float3 fr = evaluate(co, cv, scale, bound);
-      contact[(co + 23u)] = fr.x;
-      contact[((co + 23u) + 1u)] = fr.y;
-      contact[((co + 23u) + 2u)] = fr.z;
+      contact[(co + 23)] = fr.x;
+      contact[((co + 23) + 1)] = fr.y;
+      contact[((co + 23) + 2)] = fr.z;
       if ((fr.x < 0.000000)) {
-        contact[(co + 20u)] = min((contact[(co + 20u)] + (params[1u] * abs(cv.x))), params[2u]);
+        contact[(co + 20)] = min((contact[(co + 20)] + (params[1] * abs(cv.x))), params[2]);
       }
       if ((scale <= bound)) {
-        contact[(co + 21u)] = min((contact[(co + 21u)] + (params[1u] * abs(cv.y))), params[2u]);
-        contact[(co + 22u)] = min((contact[(co + 22u)] + (params[1u] * abs(cv.z))), params[2u]);
-        contact[(co + 26u)] = ((sqrt(((cv.y * cv.y) + (cv.z * cv.z))) < params[3u]) ? 1.000000 : 0.000000);
+        contact[(co + 21)] = min((contact[(co + 21)] + (params[1] * abs(cv.y))), params[2]);
+        contact[(co + 22)] = min((contact[(co + 22)] + (params[1] * abs(cv.z))), params[2]);
+        contact[(co + 26)] = ((sqrt(((cv.y * cv.y) + (cv.z * cv.z))) < params[3]) ? 1.000000 : 0.000000);
       }
     }
-    it = (it + 1u);
+    it = (it + 1);
   }
-  sizes[3u] = it;
+  sizes[3] = uint(it);
 }

@@ -10,9 +10,9 @@ struct GlobalParams_0
 {
     RWStructuredBuffer<float> body_0;
     RWStructuredBuffer<float> contact_0;
-    StructuredBuffer<uint32_t> offsets_0;
-    StructuredBuffer<uint32_t> list_0;
-    RWStructuredBuffer<uint32_t> sizes_0;
+    StructuredBuffer<int32_t> offsets_0;
+    StructuredBuffer<int32_t> list_0;
+    RWStructuredBuffer<int32_t> sizes_0;
     StructuredBuffer<float> params_0;
 };
 
@@ -67,84 +67,84 @@ static Vector<float, 3>  quatDiff_0(Vector<float, 4>  a_0, Vector<float, 4>  b_0
 
 
 #line 27
-static Vector<float, 3>  evaluate_0(uint32_t co_0, Vector<float, 3>  * cv_0, float * scale_0, float * bound_0, KernelContext_0 * kernelContext_0)
+static Vector<float, 3>  evaluate_0(int32_t co_0, Vector<float, 3>  * cv_0, float * scale_0, float * bound_0, KernelContext_0 * kernelContext_0)
 {
 
 #line 28
-    uint32_t oa_0 = uint32_t(*(&(kernelContext_0->globalParams_0->contact_0)[co_0])) * 24U;
-    uint32_t ob_0 = uint32_t(*(&(kernelContext_0->globalParams_0->contact_0)[co_0 + 1U])) * 24U;
-    Vector<float, 3>  dla_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[oa_0]), *(&(kernelContext_0->globalParams_0->body_0)[oa_0 + 1U]), *(&(kernelContext_0->globalParams_0->body_0)[oa_0 + 2U]));
-    Vector<float, 3>  dlb_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[ob_0]), *(&(kernelContext_0->globalParams_0->body_0)[ob_0 + 1U]), *(&(kernelContext_0->globalParams_0->body_0)[ob_0 + 2U]));
-    uint32_t _S9 = oa_0 + 20U;
+    int32_t oa_0 = int32_t(*(&(kernelContext_0->globalParams_0->contact_0)[co_0])) * int(24);
+    int32_t ob_0 = int32_t(*(&(kernelContext_0->globalParams_0->contact_0)[co_0 + int(1)])) * int(24);
+    Vector<float, 3>  dla_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[oa_0]), *(&(kernelContext_0->globalParams_0->body_0)[oa_0 + int(1)]), *(&(kernelContext_0->globalParams_0->body_0)[oa_0 + int(2)]));
+    Vector<float, 3>  dlb_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[ob_0]), *(&(kernelContext_0->globalParams_0->body_0)[ob_0 + int(1)]), *(&(kernelContext_0->globalParams_0->body_0)[ob_0 + int(2)]));
+    int32_t _S9 = oa_0 + int(20);
 
 #line 32
-    Vector<float, 3>  daa_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[_S9]), *(&(kernelContext_0->globalParams_0->body_0)[_S9 + 1U]), *(&(kernelContext_0->globalParams_0->body_0)[_S9 + 2U]));
-    uint32_t _S10 = ob_0 + 20U;
+    Vector<float, 3>  daa_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[_S9]), *(&(kernelContext_0->globalParams_0->body_0)[_S9 + int(1)]), *(&(kernelContext_0->globalParams_0->body_0)[_S9 + int(2)]));
+    int32_t _S10 = ob_0 + int(20);
 
 #line 33
-    Vector<float, 3>  dab_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[_S10]), *(&(kernelContext_0->globalParams_0->body_0)[_S10 + 1U]), *(&(kernelContext_0->globalParams_0->body_0)[_S10 + 2U]));
-    uint32_t _S11 = co_0 + 17U;
-    uint32_t _S12 = co_0 + 2U;
+    Vector<float, 3>  dab_0 = Vector<float, 3> (*(&(kernelContext_0->globalParams_0->body_0)[_S10]), *(&(kernelContext_0->globalParams_0->body_0)[_S10 + int(1)]), *(&(kernelContext_0->globalParams_0->body_0)[_S10 + int(2)]));
+    int32_t _S11 = co_0 + int(17);
+    int32_t _S12 = co_0 + int(2);
 
 #line 35
-    uint32_t _S13 = _S12 + 1U;
+    int32_t _S13 = _S12 + int(1);
 
 #line 35
-    uint32_t _S14 = _S12 + 2U;
+    int32_t _S14 = _S12 + int(2);
 
 #line 35
-    uint32_t _S15 = co_0 + 28U;
+    int32_t _S15 = co_0 + int(28);
 
 #line 35
-    uint32_t _S16 = co_0 + 37U;
+    int32_t _S16 = co_0 + int(37);
 
 #line 35
-    float _S17 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(0U)) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S12]), *(&(kernelContext_0->globalParams_0->contact_0)[_S13]), *(&(kernelContext_0->globalParams_0->contact_0)[_S14])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S15]), *(&(kernelContext_0->globalParams_0->contact_0)[_S15 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S15 + 2U])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S12]), *(&(kernelContext_0->globalParams_0->contact_0)[_S13]), *(&(kernelContext_0->globalParams_0->contact_0)[_S14])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S16]), *(&(kernelContext_0->globalParams_0->contact_0)[_S16 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S16 + 2U])), dab_0);
+    float _S17 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(int(0))) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S12]), *(&(kernelContext_0->globalParams_0->contact_0)[_S13]), *(&(kernelContext_0->globalParams_0->contact_0)[_S14])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S15]), *(&(kernelContext_0->globalParams_0->contact_0)[_S15 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S15 + int(2)])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S12]), *(&(kernelContext_0->globalParams_0->contact_0)[_S13]), *(&(kernelContext_0->globalParams_0->contact_0)[_S14])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S16]), *(&(kernelContext_0->globalParams_0->contact_0)[_S16 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S16 + int(2)])), dab_0);
 
 #line 35
-    uint32_t _S18 = co_0 + 5U;
+    int32_t _S18 = co_0 + int(5);
 
 #line 35
-    uint32_t _S19 = _S18 + 1U;
+    int32_t _S19 = _S18 + int(1);
 
 #line 35
-    uint32_t _S20 = _S18 + 2U;
+    int32_t _S20 = _S18 + int(2);
 
 #line 35
-    uint32_t _S21 = co_0 + 31U;
+    int32_t _S21 = co_0 + int(31);
 
 #line 35
-    uint32_t _S22 = co_0 + 40U;
+    int32_t _S22 = co_0 + int(40);
 
 #line 35
-    float _S23 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11 + 1U]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(0U)) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S18]), *(&(kernelContext_0->globalParams_0->contact_0)[_S19]), *(&(kernelContext_0->globalParams_0->contact_0)[_S20])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S21]), *(&(kernelContext_0->globalParams_0->contact_0)[_S21 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S21 + 2U])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S18]), *(&(kernelContext_0->globalParams_0->contact_0)[_S19]), *(&(kernelContext_0->globalParams_0->contact_0)[_S20])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S22]), *(&(kernelContext_0->globalParams_0->contact_0)[_S22 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S22 + 2U])), dab_0);
+    float _S23 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11 + int(1)]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(int(0))) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S18]), *(&(kernelContext_0->globalParams_0->contact_0)[_S19]), *(&(kernelContext_0->globalParams_0->contact_0)[_S20])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S21]), *(&(kernelContext_0->globalParams_0->contact_0)[_S21 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S21 + int(2)])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S18]), *(&(kernelContext_0->globalParams_0->contact_0)[_S19]), *(&(kernelContext_0->globalParams_0->contact_0)[_S20])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S22]), *(&(kernelContext_0->globalParams_0->contact_0)[_S22 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S22 + int(2)])), dab_0);
 
 #line 35
-    uint32_t _S24 = co_0 + 8U;
+    int32_t _S24 = co_0 + int(8);
 
 #line 35
-    uint32_t _S25 = _S24 + 1U;
+    int32_t _S25 = _S24 + int(1);
 
 #line 35
-    uint32_t _S26 = _S24 + 2U;
+    int32_t _S26 = _S24 + int(2);
 
 #line 35
-    uint32_t _S27 = co_0 + 34U;
+    int32_t _S27 = co_0 + int(34);
 
 #line 35
-    uint32_t _S28 = co_0 + 43U;
+    int32_t _S28 = co_0 + int(43);
 
 #line 35
-    float _S29 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11 + 2U]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(0U)) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S24]), *(&(kernelContext_0->globalParams_0->contact_0)[_S25]), *(&(kernelContext_0->globalParams_0->contact_0)[_S26])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S27]), *(&(kernelContext_0->globalParams_0->contact_0)[_S27 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S27 + 2U])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S24]), *(&(kernelContext_0->globalParams_0->contact_0)[_S25]), *(&(kernelContext_0->globalParams_0->contact_0)[_S26])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S28]), *(&(kernelContext_0->globalParams_0->contact_0)[_S28 + 1U]), *(&(kernelContext_0->globalParams_0->contact_0)[_S28 + 2U])), dab_0);
+    float _S29 = *(&(kernelContext_0->globalParams_0->contact_0)[_S11 + int(2)]) * (1.0f - kernelContext_0->globalParams_0->params_0.Load(int(0))) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S24]), *(&(kernelContext_0->globalParams_0->contact_0)[_S25]), *(&(kernelContext_0->globalParams_0->contact_0)[_S26])), dla_0) + dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S27]), *(&(kernelContext_0->globalParams_0->contact_0)[_S27 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S27 + int(2)])), daa_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S24]), *(&(kernelContext_0->globalParams_0->contact_0)[_S25]), *(&(kernelContext_0->globalParams_0->contact_0)[_S26])), dlb_0) - dot_0(Vector<float, 3> (*(&(kernelContext_0->globalParams_0->contact_0)[_S28]), *(&(kernelContext_0->globalParams_0->contact_0)[_S28 + int(1)]), *(&(kernelContext_0->globalParams_0->contact_0)[_S28 + int(2)])), dab_0);
 
 #line 35
     *cv_0 = Vector<float, 3> (_S17, _S23, _S29);
-    uint32_t _S30 = co_0 + 20U;
-    uint32_t _S31 = co_0 + 23U;
+    int32_t _S30 = co_0 + int(20);
+    int32_t _S31 = co_0 + int(23);
     float _S32 = (F32_min((*(&(kernelContext_0->globalParams_0->contact_0)[_S30]) * _S17 + *(&(kernelContext_0->globalParams_0->contact_0)[_S31])), (0.0f)));
-    float f1_0 = *(&(kernelContext_0->globalParams_0->contact_0)[_S30 + 1U]) * _S23 + *(&(kernelContext_0->globalParams_0->contact_0)[_S31 + 1U]);
-    float f2_0 = *(&(kernelContext_0->globalParams_0->contact_0)[_S30 + 2U]) * _S29 + *(&(kernelContext_0->globalParams_0->contact_0)[_S31 + 2U]);
-    *bound_0 = (F32_abs((_S32))) * *(&(kernelContext_0->globalParams_0->contact_0)[co_0 + 27U]);
+    float f1_0 = *(&(kernelContext_0->globalParams_0->contact_0)[_S30 + int(1)]) * _S23 + *(&(kernelContext_0->globalParams_0->contact_0)[_S31 + int(1)]);
+    float f2_0 = *(&(kernelContext_0->globalParams_0->contact_0)[_S30 + int(2)]) * _S29 + *(&(kernelContext_0->globalParams_0->contact_0)[_S31 + int(2)]);
+    *bound_0 = (F32_abs((_S32))) * *(&(kernelContext_0->globalParams_0->contact_0)[co_0 + int(27)]);
     float _S33 = (F32_sqrt((f1_0 * f1_0 + f2_0 * f2_0)));
 
 #line 42
@@ -272,7 +272,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         _S45 = (&kernelContext_1)->globalParams_0;
 
 #line 52
-        if(i_0 < (*(&((&kernelContext_1)->globalParams_0->sizes_0)[0U]) + 1U))
+        if(i_0 < uint32_t(*(&((&kernelContext_1)->globalParams_0->sizes_0)[int(0)]) + int(1)))
         {
         }
         else
@@ -324,10 +324,10 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
     }
 
 #line 52
-    uint32_t it_0 = 0U;
+    int32_t it_0 = int(0);
 
 #line 52
-    uint32_t moved_0 = 1U;
+    int32_t moved_0 = int(1);
 
 #line 59
     for(;;)
@@ -337,11 +337,11 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         bool _S56;
 
 #line 59
-        if(it_0 < (*(&(_S45->sizes_0)[2U])))
+        if(it_0 < (*(&(_S45->sizes_0)[int(2)])))
         {
 
 #line 59
-            _S56 = moved_0 == 1U;
+            _S56 = moved_0 == int(1);
 
 #line 59
         }
@@ -366,7 +366,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         }
 
 #line 59
-        uint32_t moved_1 = 0U;
+        int32_t moved_1 = int(0);
 
 #line 59
         i_0 = 0U;
@@ -375,7 +375,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         {
 
 #line 61
-            if(i_0 < (*(&(_S45->sizes_0)[0U])))
+            if(i_0 < uint32_t(*(&(_S45->sizes_0)[int(0)])))
             {
             }
             else
@@ -386,40 +386,40 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             }
 
 #line 62
-            uint32_t o_0 = i_0 * 24U;
-            uint32_t _S57 = o_0 + 1U;
+            int32_t o_0 = int32_t(i_0 * 24U);
+            int32_t _S57 = o_0 + int(1);
 
 #line 63
-            uint32_t _S58 = o_0 + 2U;
+            int32_t _S58 = o_0 + int(2);
 
 #line 63
             Vector<float, 3>  dl_0 = Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->body_0)[o_0]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S57]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S58]));
-            uint32_t _S59 = o_0 + 3U;
+            int32_t _S59 = o_0 + int(3);
 
 #line 64
-            uint32_t _S60 = _S59 + 1U;
+            int32_t _S60 = _S59 + int(1);
 
 #line 64
-            uint32_t _S61 = _S59 + 2U;
+            int32_t _S61 = _S59 + int(2);
 
 #line 64
-            uint32_t _S62 = _S59 + 3U;
+            int32_t _S62 = _S59 + int(3);
 
 #line 64
             Vector<float, 4>  q_1 = Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S59]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S60]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S61]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S62]));
-            float * _S63 = (&((&kernelContext_1)->globalParams_0->body_0)[o_0 + 18U]);
-            float * _S64 = (&((&kernelContext_1)->globalParams_0->body_0)[o_0 + 19U]);
+            float * _S63 = (&((&kernelContext_1)->globalParams_0->body_0)[o_0 + int(18)]);
+            float * _S64 = (&((&kernelContext_1)->globalParams_0->body_0)[o_0 + int(19)]);
 
 #line 88
-            uint32_t _S65 = o_0 + 11U;
+            int32_t _S65 = o_0 + int(11);
 
 #line 88
-            Vector<float, 3>  _S66 = (dl_0 - Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S65]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S65 + 1U]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S65 + 2U]))) * (Vector<float, 3> )*_S63;
-            uint32_t _S67 = o_0 + 14U;
+            Vector<float, 3>  _S66 = (dl_0 - Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S65]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S65 + int(1)]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S65 + int(2)]))) * (Vector<float, 3> )*_S63;
+            int32_t _S67 = o_0 + int(14);
 
 #line 89
-            Vector<float, 3>  _S68 = quatDiff_0(q_1, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S67]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + 1U]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + 2U]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + 3U]))) * (Vector<float, 3> )*_S64;
-            uint32_t _S69 = (&kernelContext_1)->globalParams_0->offsets_0.Load(i_0);
+            Vector<float, 3>  _S68 = quatDiff_0(q_1, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S67]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + int(1)]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + int(2)]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S67 + int(3)]))) * (Vector<float, 3> )*_S64;
+            uint32_t _S69 = uint32_t((&kernelContext_1)->globalParams_0->offsets_0.Load(i_0));
 
 #line 90
             l00_0 = *_S63;
@@ -504,7 +504,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
                 _S44 = _S70;
 
 #line 90
-                if(k_0 < ((&kernelContext_1)->globalParams_0->offsets_0).Load(_S70))
+                if(k_0 < uint32_t((&kernelContext_1)->globalParams_0->offsets_0.Load(_S70)))
                 {
                 }
                 else
@@ -515,7 +515,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
                 }
 
 #line 91
-                uint32_t co_1 = (&kernelContext_1)->globalParams_0->list_0.Load(k_0) * 46U;
+                int32_t co_1 = (&kernelContext_1)->globalParams_0->list_0.Load(k_0) * int(46);
                 Vector<float, 3>  cv_1 = (Vector<float, 3> )0.0f;
                 float scale_1 = 0.0f;
                 float bound_1 = 0.0f;
@@ -523,7 +523,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
 #line 94
                 Vector<float, 3>  _S71 = evaluate_0(co_1, &cv_1, &scale_1, &bound_1, &kernelContext_1);
 
-                bool isA_0 = uint32_t(*(&((&kernelContext_1)->globalParams_0->contact_0)[co_1])) == i_0;
+                bool isA_0 = uint32_t(int32_t(*(&((&kernelContext_1)->globalParams_0->contact_0)[co_1]))) == i_0;
 
 #line 96
                 float sg_0;
@@ -545,12 +545,12 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
                 }
 
 #line 97
-                uint32_t jo_0;
+                int32_t jo_0;
                 if(isA_0)
                 {
 
 #line 98
-                    jo_0 = 28U;
+                    jo_0 = int(28);
 
 #line 98
                 }
@@ -558,66 +558,66 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
                 {
 
 #line 98
-                    jo_0 = 37U;
+                    jo_0 = int(37);
 
 #line 98
                 }
-                uint32_t _S72 = co_1 + 20U;
+                int32_t _S72 = co_1 + int(20);
 
 #line 99
-                uint32_t _S73 = co_1 + 2U;
+                int32_t _S73 = co_1 + int(2);
 
 #line 99
-                uint32_t _S74 = _S73 + 1U;
+                int32_t _S74 = _S73 + int(1);
 
 #line 99
-                uint32_t _S75 = _S73 + 2U;
+                int32_t _S75 = _S73 + int(2);
 
 #line 105
-                uint32_t _S76 = co_1 + jo_0;
+                int32_t _S76 = co_1 + jo_0;
 
 #line 105
-                uint32_t _S77 = _S76 + 1U;
+                int32_t _S77 = _S76 + int(1);
 
 #line 105
-                uint32_t _S78 = _S76 + 2U;
+                int32_t _S78 = _S76 + int(2);
 
 #line 120
                 float _S79 = _S71.x;
 
-                uint32_t _S80 = co_1 + 21U;
+                int32_t _S80 = co_1 + int(21);
 
 #line 122
-                uint32_t _S81 = co_1 + 5U;
+                int32_t _S81 = co_1 + int(5);
 
 #line 122
-                uint32_t _S82 = _S81 + 1U;
+                int32_t _S82 = _S81 + int(1);
 
 #line 122
-                uint32_t _S83 = _S81 + 2U;
+                int32_t _S83 = _S81 + int(2);
 
 #line 128
-                uint32_t _S84 = _S76 + 3U;
+                int32_t _S84 = _S76 + int(3);
 
 #line 128
-                uint32_t _S85 = _S84 + 1U;
+                int32_t _S85 = _S84 + int(1);
 
 #line 128
-                uint32_t _S86 = _S84 + 2U;
+                int32_t _S86 = _S84 + int(2);
 
 #line 143
                 float _S87 = _S71.y;
 
-                uint32_t _S88 = co_1 + 22U;
+                int32_t _S88 = co_1 + int(22);
 
 #line 145
-                uint32_t _S89 = co_1 + 8U;
+                int32_t _S89 = co_1 + int(8);
 
 #line 145
-                uint32_t _S90 = _S89 + 1U;
+                int32_t _S90 = _S89 + int(1);
 
 #line 145
-                uint32_t _S91 = _S89 + 2U;
+                int32_t _S91 = _S89 + int(2);
 
 #line 145
                 float _S92 = l00_0 + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S72]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S80]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S88]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).x);
@@ -626,13 +626,13 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
                 float _S95 = l20_0 + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S72]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S80]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S88]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).x);
                 float _S96 = l21_0 + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S72]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).y) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S80]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).y) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S88]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).y);
                 float _S97 = l22_0 + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S72]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S73]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S74]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S75])) * (Vector<float, 3> )sg_0).z) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S80]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S81]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S82]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S83])) * (Vector<float, 3> )sg_0).z) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S88]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).z * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S89]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S90]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S91])) * (Vector<float, 3> )sg_0).z);
-                uint32_t _S98 = _S76 + 6U;
+                int32_t _S98 = _S76 + int(6);
 
 #line 151
-                uint32_t _S99 = _S98 + 1U;
+                int32_t _S99 = _S98 + int(1);
 
 #line 151
-                uint32_t _S100 = _S98 + 2U;
+                int32_t _S100 = _S98 + int(2);
 
 #line 151
                 float _S101 = a00_0 + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S72]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S76]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S77]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S78])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S76]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S77]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S78])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S80]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S84]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S85]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S86])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S84]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S85]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S86])) * (Vector<float, 3> )sg_0).x) + *(&((&kernelContext_1)->globalParams_0->contact_0)[_S88]) * ((Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S98]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S99]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S100])) * (Vector<float, 3> )sg_0).x * (Vector<float, 3> (*(&((&kernelContext_1)->globalParams_0->contact_0)[_S98]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S99]), *(&((&kernelContext_1)->globalParams_0->contact_0)[_S100])) * (Vector<float, 3> )sg_0).x);
@@ -781,28 +781,28 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             *(&((&kernelContext_1)->globalParams_0->body_0)[_S60]) = qn_0.y;
             *(&((&kernelContext_1)->globalParams_0->body_0)[_S61]) = qn_0.z;
             *(&((&kernelContext_1)->globalParams_0->body_0)[_S62]) = qn_0.w;
-            uint32_t _S120 = o_0 + 20U;
+            int32_t _S120 = o_0 + int(20);
 
 #line 212
-            uint32_t _S121 = o_0 + 7U;
+            int32_t _S121 = o_0 + int(7);
 
 #line 212
-            uint32_t _S122 = _S121 + 1U;
+            int32_t _S122 = _S121 + int(1);
 
 #line 212
-            uint32_t _S123 = _S121 + 2U;
+            int32_t _S123 = _S121 + int(2);
 
 #line 212
-            uint32_t _S124 = _S121 + 3U;
+            int32_t _S124 = _S121 + int(3);
 
 #line 212
             *(&((&kernelContext_1)->globalParams_0->body_0)[_S120]) = quatDiff_0(qn_0, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S121]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S122]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S123]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S124]))).x;
-            *(&((&kernelContext_1)->globalParams_0->body_0)[_S120 + 1U]) = quatDiff_0(qn_0, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S121]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S122]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S123]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S124]))).y;
-            *(&((&kernelContext_1)->globalParams_0->body_0)[_S120 + 2U]) = quatDiff_0(qn_0, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S121]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S122]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S123]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S124]))).z;
+            *(&((&kernelContext_1)->globalParams_0->body_0)[_S120 + int(1)]) = quatDiff_0(qn_0, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S121]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S122]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S123]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S124]))).y;
+            *(&((&kernelContext_1)->globalParams_0->body_0)[_S120 + int(2)]) = quatDiff_0(qn_0, Vector<float, 4> (*(&((&kernelContext_1)->globalParams_0->body_0)[_S121]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S122]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S123]), *(&((&kernelContext_1)->globalParams_0->body_0)[_S124]))).z;
 
 #line 214
             bool _S125;
-            if((dot_0(xl_0, xl_0)) >= ((&kernelContext_1)->globalParams_0->params_0).Load(4U))
+            if((dot_0(xl_0, xl_0)) >= ((&kernelContext_1)->globalParams_0->params_0).Load(int(4)))
             {
 
 #line 215
@@ -814,7 +814,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             {
 
 #line 215
-                _S125 = (dot_0(xa_0, xa_0) * (&kernelContext_1)->globalParams_0->params_0.Load(5U) * (&kernelContext_1)->globalParams_0->params_0.Load(5U)) >= ((&kernelContext_1)->globalParams_0->params_0).Load(4U);
+                _S125 = (dot_0(xa_0, xa_0) * (&kernelContext_1)->globalParams_0->params_0.Load(int(5)) * (&kernelContext_1)->globalParams_0->params_0.Load(int(5))) >= ((&kernelContext_1)->globalParams_0->params_0).Load(int(4));
 
 #line 215
             }
@@ -824,7 +824,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             {
 
 #line 215
-                moved_1 = 1U;
+                moved_1 = int(1);
 
 #line 215
             }
@@ -843,7 +843,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         {
 
 #line 219
-            if(k_0 < (*(&(_S45->sizes_0)[1U])))
+            if(k_0 < uint32_t(*(&(_S45->sizes_0)[int(1)])))
             {
             }
             else
@@ -854,7 +854,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             }
 
 #line 220
-            uint32_t co_2 = k_0 * 46U;
+            int32_t co_2 = int32_t(k_0 * 46U);
             Vector<float, 3>  cv_2 = (Vector<float, 3> )0.0f;
             float scale_2 = 0.0f;
             float bound_2 = 0.0f;
@@ -862,23 +862,23 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
 #line 223
             Vector<float, 3>  _S126 = evaluate_0(co_2, &cv_2, &scale_2, &bound_2, &kernelContext_1);
 
-            uint32_t _S127 = co_2 + 23U;
+            int32_t _S127 = co_2 + int(23);
 
 #line 225
             float _S128 = _S126.x;
 
 #line 225
             *(&((&kernelContext_1)->globalParams_0->contact_0)[_S127]) = _S128;
-            *(&((&kernelContext_1)->globalParams_0->contact_0)[_S127 + 1U]) = _S126.y;
-            *(&((&kernelContext_1)->globalParams_0->contact_0)[_S127 + 2U]) = _S126.z;
+            *(&((&kernelContext_1)->globalParams_0->contact_0)[_S127 + int(1)]) = _S126.y;
+            *(&((&kernelContext_1)->globalParams_0->contact_0)[_S127 + int(2)]) = _S126.z;
             if(_S128 < 0.0f)
             {
 
 #line 229
-                uint32_t _S129 = co_2 + 20U;
+                int32_t _S129 = co_2 + int(20);
 
 #line 229
-                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S129]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S129]) + (&kernelContext_1)->globalParams_0->params_0.Load(1U) * (F32_abs((cv_2.x)))), ((&kernelContext_1)->globalParams_0->params_0.Load(2U))));
+                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S129]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S129]) + (&kernelContext_1)->globalParams_0->params_0.Load(int(1)) * (F32_abs((cv_2.x)))), ((&kernelContext_1)->globalParams_0->params_0.Load(int(2)))));
 
 #line 228
             }
@@ -888,18 +888,18 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
             {
 
 #line 232
-                uint32_t _S130 = co_2 + 21U;
+                int32_t _S130 = co_2 + int(21);
 
 #line 232
-                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S130]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S130]) + (&kernelContext_1)->globalParams_0->params_0.Load(1U) * (F32_abs((cv_2.y)))), ((&kernelContext_1)->globalParams_0->params_0.Load(2U))));
-                uint32_t _S131 = co_2 + 22U;
+                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S130]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S130]) + (&kernelContext_1)->globalParams_0->params_0.Load(int(1)) * (F32_abs((cv_2.y)))), ((&kernelContext_1)->globalParams_0->params_0.Load(int(2)))));
+                int32_t _S131 = co_2 + int(22);
 
 #line 233
-                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S131]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S131]) + (&kernelContext_1)->globalParams_0->params_0.Load(1U) * (F32_abs((cv_2.z)))), ((&kernelContext_1)->globalParams_0->params_0.Load(2U))));
-                float * _S132 = (&((&kernelContext_1)->globalParams_0->contact_0)[co_2 + 26U]);
+                *(&((&kernelContext_1)->globalParams_0->contact_0)[_S131]) = (F32_min((*(&((&kernelContext_1)->globalParams_0->contact_0)[_S131]) + (&kernelContext_1)->globalParams_0->params_0.Load(int(1)) * (F32_abs((cv_2.z)))), ((&kernelContext_1)->globalParams_0->params_0.Load(int(2)))));
+                float * _S132 = (&((&kernelContext_1)->globalParams_0->contact_0)[co_2 + int(26)]);
 
 #line 234
-                if((F32_sqrt((cv_2.y * cv_2.y + cv_2.z * cv_2.z))) < ((&kernelContext_1)->globalParams_0->params_0).Load(3U))
+                if((F32_sqrt((cv_2.y * cv_2.y + cv_2.z * cv_2.z))) < ((&kernelContext_1)->globalParams_0->params_0).Load(int(3)))
                 {
 
 #line 234
@@ -929,7 +929,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
         }
 
 #line 219
-        it_0 = it_0 + 1U;
+        it_0 = it_0 + int(1);
 
 #line 219
         moved_0 = moved_1;
@@ -938,7 +938,7 @@ void _main_0(void* _S43, void* entryPointParams_0, void* globalParams_1)
     }
 
 #line 239
-    *(&(_S45->sizes_0)[3U]) = it_0;
+    *(&(_S45->sizes_0)[int(3)]) = int32_t(uint32_t(it_0));
     return;
 }
 

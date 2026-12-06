@@ -29,7 +29,9 @@ instance : Div E := ⟨.bin "/"⟩
 instance : Neg E := ⟨.un "-"⟩
 
 def v (n : String) : E := .var n
-def u (n : Nat) : E := .litUint n
+/-- Index literals are int: RV64 sign-extends 32-bit results for free (addw), while uint indices cost a
+    zero-extension (slli, srli) per address. -/
+def u (n : Nat) : E := .var (toString n)
 def f (x : Float) : E := .litFloat x
 def call (n : String) (a : List E) : E := .call n a
 def mem (e : E) (m : String) : E := .member e m
@@ -45,7 +47,7 @@ def sel (c t e : E) : E := .ternary c t e
 def F : SlangType := .scalar .float
 def F3 : SlangType := .vec .float 3
 def F4 : SlangType := .vec .float 4
-def U : SlangType := .scalar .uint
+def U : SlangType := .scalar .int
 
 def body (i : E) : E := .index (v "body") i
 def contact (i : E) : E := .index (v "contact") i
@@ -97,8 +99,8 @@ def evaluateFn : SlangFunctionDecl :=
     params := [{ name := "co", type := U }, { name := "cv", type := F3, qualifier := .qOut },
                { name := "scale", type := F, qualifier := .qOut }, { name := "bound", type := F, qualifier := .qOut }]
     body :=
-      [ let1 U "oa" (call "uint" [contact co] * u 24)
-      , let1 U "ob" (call "uint" [contact (co + u 1)] * u 24)
+      [ let1 U "oa" (call "int" [contact co] * u 24)
+      , let1 U "ob" (call "int" [contact (co + u 1)] * u 24)
       , let1 F3 "dla" (ld3 body oa)
       , let1 F3 "dlb" (ld3 body ob)
       , let1 F3 "daa" (ld3 body (oa + u 20))
@@ -190,11 +192,11 @@ def primal : List SlangStmt :=
   ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "ml" else "ma") else f 0.0))
   ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
      , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
-     , .forCount "k" (.index (v "offsets") (v "i")) (.index (v "offsets") (v "i" + u 1)) (
-         [ let1 U "co" (.index (v "list") (v "k") * u 46)
+     , .forCount "k" (call "int" [.index (v "offsets") (v "i")]) (call "int" [.index (v "offsets") (v "i" + u 1)]) (
+         [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46)
          , let1 F3 "cv" (f 0.0), let1 F "scale" (f 0.0), let1 F "bound" (f 0.0)
          , let1 F3 "fr" (call "evaluate" [v "co", v "cv", v "scale", v "bound"])
-         , let1 Bool' "isA" (eq (call "uint" [contact (v "co")]) (v "i"))
+         , let1 Bool' "isA" (eq (call "int" [contact (v "co")]) (v "i"))
          , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0)))
          , let1 U "jo" (sel (v "isA") (u 28) (u 37)) ]
          ++ (List.range 3).foldr (fun r acc =>
@@ -231,16 +233,16 @@ def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
-      [ .forCount "i" (u 0) (.index (v "sizes") (u 0) + u 1)
+      [ .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)] + u 1)
           (st3 body (v "i" * u 24 + u 20) (call "quatDiff" [ld4 body (v "i" * u 24 + u 3), ld4 body (v "i" * u 24 + u 7)]))
       , let1 U "it" (u 0)
       , let1 U "moved" (u 1)
-      , .whileLoop (andE (lt (v "it") (.index (v "sizes") (u 2))) (eq (v "moved") (u 1)))
+      , .whileLoop (andE (lt (v "it") (call "int" [.index (v "sizes") (u 2)])) (eq (v "moved") (u 1)))
           [ set (v "moved") (u 0)
-          , .forCount "i" (u 0) (.index (v "sizes") (u 0)) primal
-          , .forCount "c" (u 0) (.index (v "sizes") (u 1)) dual
+          , .forCount "i" (u 0) (call "int" [.index (v "sizes") (u 0)]) primal
+          , .forCount "c" (u 0) (call "int" [.index (v "sizes") (u 1)]) dual
           , set (v "it") (v "it" + u 1) ]
-      , set (.index (v "sizes") (u 3)) (v "it") ] }
+      , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
   { name, type := t, binding := some n, space := some 0 }
