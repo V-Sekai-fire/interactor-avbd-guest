@@ -234,9 +234,40 @@ def jitter (seed i : Nat) : V3 × Q :=
     let yaw := (((r >>> 32) % 10001).toNat.toFloat - F_5000_0) * F_YAW_UNIT
     (⟨dx, F_0_0, dz⟩, ⟨(yaw * F_0_5).cos, F_0_0, (yaw * F_0_5).sin, F_0_0⟩)
 
-/-- Layouts 5 (a tower) and 6 (a cube block) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
+/-- Layout 7, a person seated on a chair, both of cubes (the rider-on-a-vehicle case, like a moped or a train seat):
+    (x, level, z) per cube, x and z in half-cube steps from the seat's centre, z positive towards the back. The chair
+    is legs, seat, back and armrests (32 cubes); the person is thighs on the seat, shins to the floor in front, torso,
+    arms on the armrests and a head (23 cubes). Every cube stands on a cube or the floor, so it all rests as one
+    island. -/
+def CHAIR_PERSON : Array (Int × Nat × Int) := Id.run do
+  let mut out : Array (Int × Nat × Int) := #[]
+  -- The chair: legs and seat, back, armrests.
+  for level in [0:3] do
+    for x in [-1, 1] do
+      for z in [-1, 1] do out := out.push (x, level, z)
+  for level in [0:6] do
+    for x in [-1, 1] do out := out.push (x, level, 3)
+  for level in [0:4] do
+    for x in [-3, 3] do out := out.push (x, level, 1)
+  -- The person: thighs, shins, torso, arms, head.
+  for x in [-1, 1] do
+    for z in [-1, 1] do out := out.push (x, 3, z)
+  for level in [0:4] do
+    for x in [-1, 1] do out := out.push (x, level, -3)
+  for level in [4:7] do
+    for x in [-1, 1] do out := out.push (x, level, 1)
+  for level in [4:6] do
+    for x in [-3, 3] do out := out.push (x, level, 1)
+  out := out.push (0, 7, 1)
+  return out
+
+/-- Layouts 5 (a tower), 6 (a cube block) and 7 (CHAIR_PERSON) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
-  if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
+  if layout == 7 then
+    let (x, level, z) := CHAIR_PERSON[i]!
+    -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing.
+    ⟨Float.ofInt x * F_0_5 * F_0_21, F_0_12 + level.toFloat * F_0_22, Float.ofInt z * F_0_5 * F_0_21⟩
+  else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else
     let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
     let x := i % side
@@ -253,10 +284,10 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
   let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
     (originUm.2.2.fmod 1000000).toFloat * F_MICROMETRE⟩
-  let count := max 1 (min 16384 count)
+  let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout == 5 || layout == 6 then harnessPosition i count layout else startPosition i count layout
+    let base := if layout >= 5 && layout <= 7 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0

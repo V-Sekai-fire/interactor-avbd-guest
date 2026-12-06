@@ -2,7 +2,7 @@
 # frontier.sh <defects...>: each level x 8 seeds -> pass count and mean step ms per (level, defect).
 # Extra bench args (after defect) come from $BENCH_EXTRA.
 B=$(dirname $0)/bench
-LEVELS=("16 0" "4 5" "6 5" "8 5" "27 6" "64 6")
+LEVELS=("16 0" "4 5" "6 5" "8 5" "27 6" "64 6" "55 7")
 for d in "$@"; do for L in "${LEVELS[@]}"; do
   n=0; ms=0
   for s in 1 2 3 4 5 6 7 8; do

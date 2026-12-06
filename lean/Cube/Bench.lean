@@ -1,8 +1,9 @@
 import Cube.Engine
 
-/-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, anything else one level. -/
+/-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, 7 a person on a chair, anything else one level. -/
 def restLevel (layout count i : Nat) : Nat :=
-  if layout == 5 then i
+  if layout == 7 then (Cube.CHAIR_PERSON[i]!).2.1
+  else if layout == 5 then i
   else if layout == 6 then
     let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
     i / (side * side)
@@ -43,6 +44,8 @@ def main (args : List String) : IO Unit := do
     let dh := ((p.x - p0.x) * (p.x - p0.x) + (p.z - p0.z) * (p.z - p0.z)).sqrt
     let sp := (v.dot v).sqrt
     if !(dy <= 0.005 * (level + 1).toFloat) || !(dh <= 0.02) || !(sp <= 0.05) then ok := false
+    if (← IO.getEnv "AVBD_WHY") == some "1" && (!(dy <= 0.005 * (level + 1).toFloat) || !(dh <= 0.02)) then
+      IO.eprintln s!"cube {i} level {level} dy {dy} dh {dh} at {p.x} {p.y} {p.z}"
     worstY := max worstY dy
     worstH := max worstH dh
     speed := max speed sp
