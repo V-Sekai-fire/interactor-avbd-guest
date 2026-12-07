@@ -16,6 +16,7 @@ INC="-I$R/lean-gen/include -I$LS/include -I$R/_deps/libuv-src/include"
 mkdir -p ir/Cube wasm/rt wasm/init
 LEAN_PATH=ir $L/bin/lean -o ir/Cube/Engine.olean -c ir/Cube/Engine.c Cube/Engine.lean
 LEAN_PATH=ir $L/bin/lean -o ir/Cube/Bench.olean -c ir/Cube/Bench.c Cube/Bench.lean
+LEAN_PATH=ir $L/bin/lean -o ir/Cube/Page.olean -c ir/Cube/Page.c Cube/Page.lean
 # The runtime and Init change only with the Lean release: built once into wasm/.
 if [ ! -f wasm/libleanrt.a ]; then
 	ls $LS/runtime/*.cpp | xargs -P"$(nproc)" -I{} sh -c 'em++ '"$FLAGS"' -std=c++20 -w -DNDEBUG -DLEAN_EXPORTING \
@@ -33,9 +34,21 @@ for f in avbd_host avbd_contacts_host; do
 done
 emcc $FLAGS -w $INC -c ir/Cube/Engine.c -o Engine.wasm.o
 emcc $FLAGS -c "$G/wasm_shim.c" -o wasm_shim.o
+LIBS="avbd_host.wasm.o avbd_contacts_host.wasm.o wasm_shim.o wasm/libleaninit.a wasm/libleanrt.a"
 case $TARGET in
 	bench) emcc $FLAGS -w $INC -c ir/Cube/Bench.c -o Bench.wasm.o
-		em++ $FLAGS Engine.wasm.o Bench.wasm.o wasm_shim.o avbd_host.wasm.o avbd_contacts_host.wasm.o \
-		wasm/libleaninit.a wasm/libleanrt.a -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 -sPTHREAD_POOL_SIZE=8 \
+		em++ $FLAGS Engine.wasm.o Bench.wasm.o $LIBS -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 -sPTHREAD_POOL_SIZE=8 \
 		-sSTACK_SIZE=8MB -o bench.js ;;
+	# The page module: an ES6 factory exporting page_init and page_tick (guest/page_main.c).
+	page) emcc $FLAGS -w $INC -c ir/Cube/Page.c -o Page.wasm.o
+		emcc $FLAGS $INC -c "$G/page_main.c" -o page_main.o
+		em++ $FLAGS Engine.wasm.o Page.wasm.o page_main.o $LIBS -sALLOW_MEMORY_GROWTH=1 -sPTHREAD_POOL_SIZE=4 \
+			-sSTACK_SIZE=8MB -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createCubeEngine \
+			-sEXPORTED_FUNCTIONS=_page_init,_page_tick,_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
+			-o cube-engine.mjs ;;
+	# The same page module with a main that hashes 300 ticks, for node; build-native.sh's twin must agree.
+	selftest) emcc $FLAGS -w $INC -c ir/Cube/Page.c -o Page.wasm.o
+		emcc $FLAGS $INC -DPAGE_SELFTEST -c "$G/page_main.c" -o page_selftest.o
+		em++ $FLAGS Engine.wasm.o Page.wasm.o page_selftest.o $LIBS -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1 \
+			-sPTHREAD_POOL_SIZE=4 -sSTACK_SIZE=8MB -o page_selftest.js ;;
 esac
