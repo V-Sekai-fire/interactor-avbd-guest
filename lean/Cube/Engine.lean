@@ -798,7 +798,21 @@ def lightCap (v : V3) (limit : Float) : V3 :=
   return Float.ofBits bits
 
 
-/-- Applies the ops of one input buffer, steps once. -/
+/-- PLACE (op 5): body i takes the op's pose, position (world metres) then quaternion, at rest. The scene's data
+    (a smart object's users) chooses every pose, so the engine holds no layout. -/
+def place (w : World) (i : Nat) (input : ByteArray) (o : Nat) : World := Id.run do
+  let b := i * BS
+  let p : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩ - rd3 w.s (b + CELL)
+  let q : Q := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48), readF64 input (o + 56)⟩
+  let mut s := w.s
+  for copy in [0, 13, 20] do
+    s := wrQ (wr3 s (b + copy) p) (b + copy + 3) q
+  for rate in [7, 10, 27] do
+    s := wr3 s (b + rate) V3.zero
+  return { w with s }
+
+/-- Applies the ops of one input buffer, steps once. A RESET returns the new world unstepped, after the PLACE ops
+    that follow it in the same buffer. -/
 @[extern "cube_hold_targets"] opaque holdTargets (input : @& ByteArray) (count : USize) : FloatArray
 
 def tick (w : World) (input : ByteArray) : World := Id.run do
@@ -814,15 +828,20 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
       w := { w with hand, held := w.held.set! i true, forced := w.forced.set! i true }
       tracked := true
   let ops := if input.size >= 8 && readU32 input 0 == 0x3149504E then min (readU32 input 4) ((input.size - 8) / 64) else 0
+  let mut fresh : Option World := none
   for k in [0:ops] do
     let o := 8 + k * 64
     let opcode := readU32 input o
     let gid := readU32 input (o + 4)
+    if let some r := fresh then
+      if opcode == 5 && gid >= 1 && gid <= r.count then fresh := some (place r (gid - 1) input o)
+      continue
     if opcode == 2 then
       let c := readF64 input (o + 8)
       let count := if c >= F_1_0 then c.toUInt64.toNat else w.count
-      return reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
-        (readF64 input (o + 40)).toUInt64.toNat
+      fresh := some (reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
+        (readF64 input (o + 40)).toUInt64.toNat)
+      continue
     if gid >= 1 && gid <= w.count then
       let i := gid - 1
       w := { w with forced := w.forced.set! i true }
@@ -838,6 +857,7 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
         let a : V3 := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48)⟩
         s := wr3 (wr3 s (o2 + 7) (lightCap v LIGHT_SPEED)) (o2 + 10) (lightCap a (LIGHT_SPEED / BOUND))
         w := { w with s }
+  if let some r := fresh then return r
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
   w := { w with targets := if (ops > 0 || tracked) && w.held.any id then holdPoses w else FloatArray.empty }
   return step (seedDriven w)

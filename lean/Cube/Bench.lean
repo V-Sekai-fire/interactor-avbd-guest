@@ -41,6 +41,21 @@ def main (args : List String) : IO Unit := do
       for j in [0:13] do st := st.set! (o + j) r[j]!
       for j in [0:3] do st := st.set! (o + 27 + j) r[7 + j]!
       w := { w with s := st }
+  -- AVBD_PLACE=<file>: one pose per line, "px py pz qw qx qy qz" scaled by 1e9, sent to the engine as one input
+  -- buffer: a RESET of that many cubes, then a PLACE op per cube (the path netphysd's islands take).
+  if let some path ← IO.getEnv "AVBD_PLACE" then
+    let rows := ((← IO.FS.lines path).filter (· != "")).map
+      (fun l => ((l.splitOn " ").filter (· != "")).map (fun t => Float.ofInt t.toInt! / 1.0e9))
+    let op (code gid : Nat) (p : List Float) : ByteArray :=
+      (p ++ List.replicate (7 - p.length) 0.0).foldl (fun (b : ByteArray) (f : Float) => Cube.pushU64 b f.toBits) (Cube.pushU32 (Cube.pushU32 ByteArray.empty code) gid)
+    let mut input := Cube.pushU32 (Cube.pushU32 ByteArray.empty 0x3149504E) (rows.size + 1)
+    input := input ++ op 2 0 [rows.size.toFloat, 0.0, 0.0, seed.toFloat, defect.toFloat]
+    -- AVBD_PLACE_PLANT=1 sends the poses under an opcode the engine does not know: the gate's planted control.
+    let placeCode := if (← IO.getEnv "AVBD_PLACE_PLANT") == some "1" then 6 else 5
+    for i in [0:rows.size] do
+      input := input ++ op placeCode (i + 1) rows[i]!
+    let placed := Cube.tick w input
+    w := { placed with sleep := w.sleep, iterations := w.iterations, beta := w.beta, penaltyMin := w.penaltyMin }
   let targetSpec ← IO.getEnv "AVBD_TARGET"
   let dragSpec ← IO.getEnv "AVBD_DRAG"
   let tracePath ← IO.getEnv "AVBD_TRACE"
