@@ -177,6 +177,154 @@ static void profileContactsReport() {
 	if (profileCalls) fprintf(stderr, "profile contacts %.4f ms/tick\n", profileContacts * 1e3 / profileCalls);
 }
 
+
+// Spike AVBD_GLOBAL: the primal sweep replaced by one global Newton step over every body at once (all
+// contacts' Jacobians coupled in one 6n system, dense Cholesky in double). 1 = every row stiff as the kernel
+// stamps it; 2 = a contact's rows stiff only while its normal force is active (the active set).
+struct GlobalPrimal {
+	Grow<double> H, g, y;
+	Grow<uint8_t> mask, next;
+	Grow<float> saved;
+	int rounds = 0, flips = 0, unsettled = 0, steps = 0;
+	static void quatDiff(const float *a, const float *b, double *out) {
+		double aw = a[0], ax = a[1], ay = a[2], az = a[3], bw = b[0], bx = b[1], by = b[2], bz = b[3];
+		out[0] = 2.0 * (-aw * bx + ax * bw - ay * bz + az * by);
+		out[1] = 2.0 * (-aw * by + ax * bz + ay * bw - az * bx);
+		out[2] = 2.0 * (-aw * bz - ax * by + ay * bx + az * bw);
+	}
+	static void quatAdd(float *q, const double *d) {
+		double qw = q[0], qx = q[1], qy = q[2], qz = q[3];
+		double w = qw - 0.5 * (d[0] * qx + d[1] * qy + d[2] * qz);
+		double x = qx + 0.5 * (d[0] * qw + d[1] * qz - d[2] * qy);
+		double y = qy + 0.5 * (d[1] * qw + d[2] * qx - d[0] * qz);
+		double z = qz + 0.5 * (d[2] * qw + d[0] * qy - d[1] * qx);
+		double inv = 1.0 / std::sqrt(w * w + x * x + y * y + z * z);
+		q[0] = float(w * inv); q[1] = float(x * inv); q[2] = float(y * inv); q[3] = float(z * inv);
+	}
+	// The force each contact would carry at the current deltas (the kernel's evaluate), and whether its normal pushes.
+	static double normalForce(const float *body, const float *r, size_t count, double alpha) {
+		size_t ea = size_t(r[0]), eb = size_t(r[1]);
+		double cv = r[17] * (1.0 - alpha);
+		for (int k = 0; k < 3; k++) {
+			if (ea < count) cv += r[2 + k] * body[ea * KBODY + k] + r[28 + k] * body[ea * KBODY + 20 + k];
+			if (eb < count) cv -= r[2 + k] * body[eb * KBODY + k] + r[37 + k] * body[eb * KBODY + 20 + k];
+		}
+		return r[20] * cv + r[23];
+	}
+	// Mode 3: the active set to a fixpoint (Turbo's propagate-until-no-change), the global solve its propagator.
+	void runFixpoint(float *body, const float *contact, size_t count, size_t contacts, const float *params, int maxRounds) {
+		mask.resize(contacts + 1); next.resize(contacts + 1); saved.resize((count + 1) * KBODY);
+		for (size_t c = 0; c < contacts; c++) mask[c] = normalForce(body, contact + c * CONTACT, count, params[0]) < 0.0;
+		for (size_t i = 0; i < (count + 1) * KBODY; i++) saved[i] = body[i];
+		steps++;
+		for (int round = 0; round < maxRounds; round++) {
+			for (size_t i = 0; i < (count + 1) * KBODY; i++) body[i] = saved[i];
+			run(body, contact, count, contacts, params, 3);
+			rounds++;
+			int changed = 0;
+			for (size_t c = 0; c < contacts; c++) {
+				next[c] = normalForce(body, contact + c * CONTACT, count, params[0]) < 0.0;
+				changed += next[c] != mask[c];
+			}
+			if (changed == 0) return;
+			flips += changed;
+			for (size_t c = 0; c < contacts; c++) mask[c] = next[c];
+		}
+		unsettled++;
+	}
+	void run(float *body, const float *contact, size_t count, size_t contacts, const float *params, int mode) {
+		const size_t n = count * 6;
+		H.resize(n * n); g.resize(n); y.resize(n);
+		for (size_t i = 0; i < n * n; i++) H[i] = 0.0;
+		for (size_t i = 0; i < n; i++) g[i] = 0.0;
+		for (size_t i = 0; i < count; i++) {
+			const float *b = body + i * KBODY;
+			double dq[3];
+			quatDiff(b + 3, b + 14, dq);
+			for (int k = 0; k < 3; k++) {
+				H[(i * 6 + k) * n + i * 6 + k] += b[18];
+				H[(i * 6 + 3 + k) * n + i * 6 + 3 + k] += b[19];
+				g[i * 6 + k] += (double(b[k]) - double(b[11 + k])) * b[18];
+				g[i * 6 + 3 + k] += dq[k] * b[19];
+			}
+		}
+		const double alpha = params[0];
+		for (size_t c = 0; c < contacts; c++) {
+			const float *r = contact + c * CONTACT;
+			size_t ea = size_t(r[0]), eb = size_t(r[1]);
+			double J[2][3][6]; // side, row, (linear, angular)
+			bool live[2] = {ea < count, eb < count};
+			double cv[3];
+			for (int row = 0; row < 3; row++) {
+				const float *nr = r + 2 + row * 3, *ja = r + 28 + row * 3, *jb = r + 37 + row * 3;
+				cv[row] = r[17 + row] * (1.0 - alpha);
+				for (int k = 0; k < 3; k++) {
+					J[0][row][k] = nr[k]; J[0][row][3 + k] = ja[k];
+					J[1][row][k] = -nr[k]; J[1][row][3 + k] = -jb[k];
+				}
+				for (int side = 0; side < 2; side++) {
+					if (!live[side]) continue;
+					const float *b = body + (side ? eb : ea) * KBODY;
+					for (int k = 0; k < 3; k++) cv[row] += J[side][row][k] * b[k] + J[side][row][3 + k] * b[20 + k];
+				}
+			}
+			const double pen[3] = {r[20], r[21], r[22]}, lam[3] = {r[23], r[24], r[25]};
+			double fn = pen[0] * cv[0] + lam[0] < 0.0 ? pen[0] * cv[0] + lam[0] : 0.0;
+			double f1 = pen[1] * cv[1] + lam[1], f2 = pen[2] * cv[2] + lam[2];
+			double bound = std::fabs(fn) * r[27], scale = std::sqrt(f1 * f1 + f2 * f2);
+			if (scale > bound && scale > 0) { f1 *= bound / scale; f2 *= bound / scale; }
+			const double fr[3] = {fn, f1, f2};
+			const bool active = mode == 3 ? mask[c] != 0 : (mode != 2 || fn < 0.0);
+			for (int sa = 0; sa < 2; sa++) {
+				if (!live[sa]) continue;
+				size_t ia = (sa ? eb : ea) * 6;
+				for (int row = 0; row < 3; row++)
+					for (int p = 0; p < 6; p++) g[ia + p] += J[sa][row][p] * fr[row];
+				if (!active) continue;
+				for (int sb = 0; sb < 2; sb++) {
+					if (!live[sb]) continue;
+					size_t ib = (sb ? eb : ea) * 6;
+					for (int row = 0; row < 3; row++)
+						for (int p = 0; p < 6; p++)
+							for (int q = 0; q < 6; q++) H[(ia + p) * n + ib + q] += pen[row] * J[sa][row][p] * J[sb][row][q];
+				}
+			}
+		}
+		// Cholesky in place (lower), then solve H x = -g.
+		for (size_t j = 0; j < n; j++) {
+			double *Hj = &H[j * n];
+			double d = Hj[j];
+			for (size_t k = 0; k < j; k++) d -= Hj[k] * Hj[k];
+			d = std::sqrt(d > 1e-30 ? d : 1e-30);
+			Hj[j] = d;
+			for (size_t i = j + 1; i < n; i++) {
+				double *Hi = &H[i * n];
+				double s = Hi[j];
+				for (size_t k = 0; k < j; k++) s -= Hi[k] * Hj[k];
+				Hi[j] = s / d;
+			}
+		}
+		for (size_t i = 0; i < n; i++) {
+			double s = -g[i];
+			for (size_t k = 0; k < i; k++) s -= H[i * n + k] * y[k];
+			y[i] = s / H[i * n + i];
+		}
+		for (size_t i = n; i-- > 0;) {
+			double s = y[i];
+			for (size_t k = i + 1; k < n; k++) s -= H[k * n + i] * y[k];
+			y[i] = s / H[i * n + i];
+		}
+		for (size_t i = 0; i < count; i++) {
+			float *b = body + i * KBODY;
+			for (int k = 0; k < 3; k++) b[k] = float(double(b[k]) + y[i * 6 + k]);
+			quatAdd(b + 3, &y[i * 6 + 3]);
+			double dq[3];
+			quatDiff(b + 3, b + 7, dq);
+			for (int k = 0; k < 3; k++) b[20 + k] = float(dq[k]);
+		}
+	}
+};
+
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
 		size_t iterations, b_lean_obj_arg paramArray) {
 	const double profileStart = seconds();
@@ -227,7 +375,8 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	cheb.resize((count + 1) * 6);
 	const int blocks = sweep.blocks < int(count) ? sweep.blocks : int(count > 0 ? count : 1);
 	int colours = 1;
-	const bool split = blocks > 1 || sweep.threads > 1;
+	static const int globalMode = environmentNumber("AVBD_GLOBAL", 0);
+	const bool split = blocks > 1 || sweep.threads > 1 || globalMode > 0;
 	if (!(blocks > 1)) {
 		sweep.blockStart.resize(2);
 		sweep.blockStart[0] = 0;
@@ -297,9 +446,19 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		sweep.contactCount = int(contacts);
 		int it = 0;
 		bool moved = true;
-		while (it < int(iterations) && moved) {
+		while (it < sizes[2] && moved) {
 			moved = false;
 			sweep.sweep = it;
+			if (globalMode > 0) {
+				static GlobalPrimal global;
+				if (globalMode == 3) {
+					static bool reported = false;
+					if (!reported) { reported = true; atexit([] { fprintf(stderr, "fixpoint: steps %d rounds %d flips %d unsettled %d\n", global.steps, global.rounds, global.flips, global.unsettled); }); }
+					global.runFixpoint(body.data(), contact, count, contacts, params.data(), environmentNumber("AVBD_ROUNDS", 8));
+				} else
+				global.run(body.data(), contact, count, contacts, params.data(), globalMode);
+				moved = true;
+			} else {
 			sweep.phase = 1;
 			for (int t = 0; t < sweep.threads; t++) sweep.threadSizes[t][8] = 0;
 			for (int c = 0; c < colours; c++) {
@@ -307,6 +466,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 				sweep.runAll();
 			}
 			for (int t = 0; t < sweep.threads; t++) moved = moved || sweep.threadSizes[t][8] != 0;
+			}
 			sweep.phase = 2;
 			sweep.runAll();
 			it++;
