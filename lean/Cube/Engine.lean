@@ -839,8 +839,8 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
     if opcode == 2 then
       let c := readF64 input (o + 8)
       let count := if c >= F_1_0 then c.toUInt64.toNat else w.count
-      fresh := some (reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
-        (readF64 input (o + 40)).toUInt64.toNat)
+      fresh := some { reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
+        (readF64 input (o + 40)).toUInt64.toNat with sleep := w.sleep }
       continue
     if gid >= 1 && gid <= w.count then
       let i := gid - 1
