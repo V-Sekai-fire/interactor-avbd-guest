@@ -32,7 +32,7 @@ template <typename T> struct Grow {
 	size_t size() const { return n; }
 	T &operator[](size_t i) { return ptr[i]; }
 };
-Grow<float> body, params, cvc, kf, cheb;
+Grow<float> body, params, cvc, kf, cheb, weld;
 Grow<int32_t> offsets, list, sizes, cursor, colour;
 
 int environmentNumber(const char *name, int fallback) {
@@ -425,9 +425,12 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
 	// Spike: AVBD_ALPHA_MILLI overrides the stabilisation share (MuJoCo oracle: the kept share sets the stack's sag).
 	if (const int alphaMilli = environmentNumber("AVBD_ALPHA_MILLI", -1); alphaMilli >= 0) params[0] = float(alphaMilli) / 1000.0f;
+	// Dormant weld buffer: 8 floats/body [parent(-1=none), step-start residual xyz, AL multiplier xyz, penalty].
+	weld.resize((count + 1) * 8);
+	for (size_t i = 0; i <= count; i++) { weld[i * 8] = -1.0f; }
 	GlobalParams_0 g{{body.data(), body.size()}, {contact, contacts * CONTACT}, {offsets.data(), offsets.size()},
 		{list.data(), list.size()}, {sizes.data(), sizes.size()}, {params.data(), params.size()}, {cursor.data(), cursor.size()},
-		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}, {cheb.data(), cheb.size()}};
+		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}, {cheb.data(), cheb.size()}, {weld.data(), weld.size()}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	const double kernelStart = seconds();

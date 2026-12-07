@@ -369,6 +369,19 @@ def primal : List SlangStmt :=
      -- fused product). Four passes, one per block, reload too much; both gradients in pass 1 spill again.
      , stampPass false (v "k0") (v "kfl") pass2Entries (some "ba")
      , stampPass true (v "kfl") (v "k1") pass2Entries (some "ba")
+     -- Dormant position weld (ball joint) to a parent body; weld[i*8] = parent (-1 = none), [+1..3] step-start
+     -- residual, [+4..6] AL multiplier, [+7] penalty. Guarded, so a body with no weld is byte-identical.
+     , let1 U "wp" (call "int" [.index (v "weld") (v "i" * u 8)])
+     , .ifThen (ge (v "wp") (u 0))
+         ([ let1 F3 "wcv" (ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 1) + v "dl" - ld3 body (v "wp" * u 32))
+          , let1 F "wk" (.index (v "weld") (v "i" * u 8 + u 7))
+          , let1 F3 "wf" (v "wk" * v "wcv" + ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4))
+          , set (v "l00") (v "l00" + v "wk"), set (v "l11") (v "l11" + v "wk"), set (v "l22") (v "l22" + v "wk")
+          , set (v "bl") (v "bl" + v "wf") ]
+          ++ st3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4) (v "wf")
+          ++ [ set (.index (v "weld") (v "i" * u 8 + u 7))
+                 (call "min" [v "wk" + pv 1 * call "max" [call "abs" [mem (v "wcv") "x"],
+                    call "max" [call "abs" [mem (v "wcv") "y"], call "abs" [mem (v "wcv") "z"]]], pv 2]) ]) []
      ] ++ solve ++
      [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
      , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
@@ -522,7 +535,7 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
-                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U), bnd 10 "cheb" (.rwBuf F) ]
+                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U), bnd 10 "cheb" (.rwBuf F), bnd 11 "weld" (.rwBuf F) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang
