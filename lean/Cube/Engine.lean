@@ -873,18 +873,27 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
   (flags : @& Array UInt32) : ByteArray
 
 def emit (w : World) (tickNumber : Nat) : ByteArray := Id.run do
+  -- A sleeping island's cubes carry the asleep bit (1) and are not counted awake, so netphysd neither writes
+  -- nor sends them, and an island with none awake goes silent.
+  let quiet := if w.quiet.size == w.count then w.quiet else Array.replicate w.count 0
+  let mut islandAwake := Array.replicate (w.count + 1) (!w.sleep)
+  for i in [0:w.count] do
+    if quiet[i]! < SLEEP_TICKS || w.forced[i]! then islandAwake := islandAwake.set! w.island[i]! true
+  let mut flags : Array UInt32 := Array.emptyWithCapacity w.count
+  let mut awake := 0
+  for i in [0:w.count] do
+    let isl : UInt32 := Nat.toUInt32 w.island[i]!
+    let asleep := !islandAwake[w.island[i]!]!
+    let bit : UInt32 := (if w.forced[i]! then 2 else 0) ||| (if asleep then 1 else 0)
+    awake := if asleep then awake else awake + 1
+    flags := flags.push (bit ||| (isl <<< (8 : UInt32)))
   let mut b := ByteArray.emptyWithCapacity (32 + 64 * w.count)
   b := pushU32 b 0x314F504E
   b := pushU32 b tickNumber
   b := pushU32 b w.count
-  b := pushU32 b w.count
+  b := pushU32 b awake
   b := pushU64 b (digest w)
   b := pushU64 b w.contactsLastStep.toUInt64
-  let mut flags : Array UInt32 := Array.emptyWithCapacity w.count
-  for i in [0:w.count] do
-    let isl : UInt32 := Nat.toUInt32 w.island[i]!
-    let bit : UInt32 := if w.forced[i]! then 2 else 0
-    flags := flags.push (bit ||| (isl <<< (8 : UInt32)))
   b := emitBodies b w.s w.count.toUSize BS.toUSize flags
   return b
 
