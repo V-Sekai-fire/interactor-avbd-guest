@@ -27,6 +27,22 @@ def main (args : List String) : IO Unit := do
   if let some b := args[7]? then w := { w with beta := b.toNat!.toFloat }
   if let some m := args[8]? then w := { w with penaltyMin := m.toNat!.toFloat }
   if (← IO.getEnv "AVBD_SLEEP") == some "1" then w := { w with sleep := true }
+  -- AVBD_START=<file>: one cube per line, "px py pz qw qx qy qz vx vy vz wx wy wz" in the world frame as integers
+  -- scaled by 1e9, replacing the layout (the differential suite against Jolt and MuJoCo).
+  if let some path ← IO.getEnv "AVBD_START" then
+    let rows := ((← IO.FS.lines path).filter (· != "")).map
+      (fun l => ((l.splitOn " ").filter (· != "")).map (fun t => Float.ofInt t.toInt! / 1.0e9))
+    let sleep := w.sleep
+    w := { Cube.reset rows.size 0 0 defect kernel with sleep }
+    for i in [0:rows.size] do
+      let r := rows[i]!
+      let o := i * Cube.BS
+      let mut st := w.s
+      for j in [0:13] do st := st.set! (o + j) r[j]!
+      for j in [0:3] do st := st.set! (o + 27 + j) r[7 + j]!
+      w := { w with s := st }
+  let tracePath ← IO.getEnv "AVBD_TRACE"
+  let mut trace : Array String := #[]
   let start0 := w.s
   -- AVBD_POKE_SECONDS=R: each player (20 cubes, layout 8) shoves one of its cubes at 1.5 m/s about once every R
   -- seconds, chosen by a hash of (seed, tick, player); the realistic activity for the CPK score.
@@ -49,10 +65,16 @@ def main (args : List String) : IO Unit := do
     -- An effect on the result, so the compiler cannot move the pure step past the clock.
     if w.s.size == 0 then IO.eprintln "empty"
     let t1 ← IO.monoNanosNow
+    if tracePath.isSome then
+      for i in [0:w.count] do
+        let p := Cube.position w.s i
+        let q := Cube.rdQ w.s (i * Cube.BS + 3)
+        trace := trace.push s!"{t + 1} {i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
     if 2 * t >= ticks then
       tailNanos := tailNanos + (t1 - t0)
       worstNanos := max worstNanos (t1 - t0)
   let stop ← IO.monoNanosNow
+  if let some path := tracePath then IO.FS.writeFile path (String.intercalate "\n" trace.toList ++ "\n")
   IO.eprintln s!"tail ms_mean {tailNanos.toFloat / 1.0e6 / (ticks - ticks / 2).toFloat} ms_worst {worstNanos.toFloat / 1.0e6} awake_end {(w.quiet.filter (· < Cube.SLEEP_TICKS)).size}"
   -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz qw qx qy qz" per line, for the MuJoCo oracle.
   if let some path ← IO.getEnv "AVBD_DUMP" then
