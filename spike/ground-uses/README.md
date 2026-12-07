@@ -51,4 +51,28 @@ Controls:
 Defect 1 is not caught: a 5 mm drop onto the floor sinks exactly to the 5 mm tolerance. The harness layouts catch
 it with 2 cm gaps. The engine gate in step 2 needs a larger drop, or a tighter bound for single-level rest.
 
-Next (step 2): the engine starts a world from a scene's placed cells through the reset op, with no layout branch.
+## Step 2: the engine places bodies from the scene's cells
+
+The engine gets a generic op, **PLACE** (op 5, 64 bytes): `gid`, then the position (world metres) and the
+quaternion. The body takes that pose at rest. A RESET now applies the PLACE ops that follow it in the same input
+buffer before it returns the unstepped world, so an island comes up in its scene in one tick. Any other op after a
+RESET is still ignored, as before. The engine has no layout code for the scene.
+
+Gate: `place-gate.sh`. It builds the islands as RESET + 64 PLACE ops (bench `AVBD_PLACE`) and compares them with
+the same poses written straight into the world (`AVBD_START`):
+
+| island | PLACE digest | START digest | rest |
+|---|---|---|---|
+| 0..63 | 15193558580695270838 | 15193558580695270838 | yes |
+| 64..127 | 3656156289606809326 | 3656156289606809326 | yes |
+| 128..191 | 11021792323696069857 | 11021792323696069857 | yes |
+| 192..255 | 17632346889002021294 | 17632346889002021294 | yes |
+
+Planted controls, both caught:
+- the poses sent under an unknown opcode (`AVBD_PLACE_PLANT=1`): the digest differs;
+- no solver iterations, with a 2 cm drop: the cubes do not rest.
+
+Runs with no PLACE ops are unchanged. The digests of `bench 16 0 300`, `125 6 300` and `27 5 200` are the same as
+before the change.
+
+Next: netphysd reads each island's row `(ground, rest, first, count)` and sends RESET + PLACE.
