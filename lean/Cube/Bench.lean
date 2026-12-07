@@ -32,8 +32,8 @@ def main (args : List String) : IO Unit := do
   if let some path ← IO.getEnv "AVBD_START" then
     let rows := ((← IO.FS.lines path).filter (· != "")).map
       (fun l => ((l.splitOn " ").filter (· != "")).map (fun t => Float.ofInt t.toInt! / 1.0e9))
-    let sleep := w.sleep
-    w := { Cube.reset rows.size 0 0 defect kernel with sleep }
+    w := { Cube.reset rows.size 0 0 defect kernel with
+      sleep := w.sleep, iterations := w.iterations, beta := w.beta, penaltyMin := w.penaltyMin }
     for i in [0:rows.size] do
       let r := rows[i]!
       let o := i * Cube.BS
