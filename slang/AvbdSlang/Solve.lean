@@ -412,7 +412,8 @@ def csr : List SlangStmt :=
       , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
 
 /-- The step start of body i (Eq. 2 and the adaptive warm start): the inertial target, the step-start pose, and the
-    first guess, all as changes from the step start. -/
+    first guess, all as changes from the step start. A driven body (slot 31 set) keeps the target the host wrote in
+    11..17, its predicted pose, and starts from it. -/
 def beginStep : List SlangStmt :=
   let o := v "o"
   let dt := pv 6
@@ -424,12 +425,14 @@ def beginStep : List SlangStmt :=
   , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [pv 7]]])
   , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
   , let1 F3 "gv" (call "float3" [f 0.0, pv 7, f 0.0]) ]
-  ++ st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
-  ++ [let1 F4 "qi" (call "quatAdd" [v "q", v "va" * dt])]
-  ++ st4 body (o + u 14) (v "qi")
   ++ st4 body (o + u 7) (v "q")
-  ++ st3 body o (v "vl" * dt + v "gv" * (v "weight" * dt * dt))
-  ++ st4 body (o + u 3) (v "qi")
+  ++ [ .ifThen (eq (body (o + u 31)) (f 0.0))
+        (st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
+          ++ [let1 F4 "qi" (call "quatAdd" [v "q", v "va" * dt])]
+          ++ st4 body (o + u 14) (v "qi")
+          ++ st3 body o (v "vl" * dt + v "gv" * (v "weight" * dt * dt))
+          ++ st4 body (o + u 3) (v "qi"))
+        (st3 body o (ld3 body (o + u 11)) ++ st4 body (o + u 3) (ld4 body (o + u 14))) ]
 
 /-- Velocities of body i from its pose change (BDF1). -/
 def endStep : List SlangStmt :=

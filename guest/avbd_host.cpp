@@ -326,7 +326,11 @@ struct GlobalPrimal {
 };
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
-		size_t iterations, b_lean_obj_arg paramArray) {
+		size_t iterations, b_lean_obj_arg paramArray, b_lean_obj_arg targetArray) {
+	// Driven bodies: 8 doubles per cube, [driven, px, py, pz (absolute), qw, qx, qy, qz]; empty when none.
+	static const bool plantIgnoreTarget = getenv("AVBD_PLANT_IGNORE_TARGET") != nullptr;   // gate control
+	const size_t targetCount = !plantIgnoreTarget && lean_sarray_size(targetArray) >= count * 8 ? count : 0;
+	const double *targets = lean_float_array_cptr(targetArray);
 	const double profileStart = seconds();
 	static bool profileArmed = false;
 	if (!profileArmed) { profileArmed = true; atexit(profileReport); atexit(profileContactsReport); }
@@ -354,6 +358,11 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		k[30] = float(b[28]);
 		k[18] = float(b[30] * inverseH2);
 		k[19] = float(b[31] * inverseH2);
+		if (i < targetCount && targets[i * 8] != 0.0) {
+			k[31] = 1.0f;
+			for (int j = 0; j < 3; j++) k[11 + j] = float(targets[i * 8 + 1 + j] - b[32 + j] - b[j]);
+			for (int j = 0; j < 4; j++) k[14 + j] = float(targets[i * 8 + 4 + j]);
+		}
 	}
 	cvc.resize(contacts * 3 + 1);
 	kf.resize(contacts * 12 + 1);

@@ -206,6 +206,9 @@ structure World where
   floorRanges : ByteArray := ByteArray.empty
   /-- Ticks each cube has stayed under the sleep speeds; an island whose cubes all reach SLEEP_TICKS sleeps. -/
   quiet : Array Nat := #[]
+  /-- Driven cubes' predicted poses, 8 per cube: driven flag, absolute position, rotation (w x y z); the solve
+      projects them out of contact instead of integrating velocity. Empty when no cube is driven. -/
+  targets : FloatArray := FloatArray.empty
   /-- Island sleep on (the bench's AVBD_SLEEP=1, and the live world). -/
   sleep : Bool := false
 
@@ -325,7 +328,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) false
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false
   return world
 
 /-! ## Contacts -/
@@ -570,7 +573,7 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (records : ByteArray) (count contacts iterations : USize)
-  (params : @& FloatArray) : FloatArray × ByteArray
+  (params : @& FloatArray) (targets : @& FloatArray) : FloatArray × ByteArray
 
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
@@ -622,7 +625,7 @@ def stepAll (w : World) (ns : FloatArray) (pairs island : Array Nat) : World :=
     w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
   let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
-    (kernelParams w.beta w.gravity)
+    (kernelParams w.beta w.gravity) w.targets
   { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
 
 /-- The kernel step over the awake cubes only (sleepGather's compact world), written back by sleepScatter. -/
@@ -641,8 +644,13 @@ def stepAwake (w : World) (ns : FloatArray) (pairs island : Array Nat) (awake : 
   let (records, floorRanges, manifolds) := buildContacts cs oldRecords oldFloor oldManifolds compactPairs
     next.toUSize (oldRecords.size / (CS * 4)).toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
+  let mut targets := FloatArray.empty
+  if w.targets.size == count * 8 then
+    for i in [0:count] do
+      if awake[i]! then
+        for j in [0:8] do targets := targets.push (w.targets.get! (i * 8 + j))
   let (cs, records) := avbdSolve cs records next.toUSize contacts.toUSize w.iterations.toUSize
-    (kernelParams w.beta w.gravity)
+    (kernelParams w.beta w.gravity) targets
   let (s, records, floorRanges, manifolds) := sleepScatter ns cs records floorRanges manifolds mask count.toUSize
   return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
 
@@ -662,11 +670,20 @@ def step (w : World) : World := Id.run do
   if w.kernel then
     -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
     let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
-      (kernelParams w.beta w.gravity)
+      (kernelParams w.beta w.gravity) w.targets
     return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
   -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
   let mut s := appendRecords ns records
   s := forRange (beginStep w.gravity) 0 count s
+  -- Driven cubes (the kernel's slot 31): the predicted pose is the inertial target and the first guess.
+  if w.targets.size == count * 8 then
+    for i in [0:count] do
+      if w.targets.get! (i * 8) != F_0_0 then
+        let o := i * BS
+        let t : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
+        let inCell := t - rd3 s (o + CELL)
+        let q : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
+        s := wrQ (wr3 (wrQ (wr3 s (o + 20) inCell) (o + 23) q) o inCell) (o + 3) q
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
   let mut counts := Array.replicate (count + 2) 0
   for c in [0:contacts] do

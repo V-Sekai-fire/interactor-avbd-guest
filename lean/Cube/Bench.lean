@@ -41,6 +41,7 @@ def main (args : List String) : IO Unit := do
       for j in [0:13] do st := st.set! (o + j) r[j]!
       for j in [0:3] do st := st.set! (o + 27 + j) r[7 + j]!
       w := { w with s := st }
+  let targetSpec ← IO.getEnv "AVBD_TARGET"
   let tracePath ← IO.getEnv "AVBD_TRACE"
   let mut trace : Array String := #[]
   let start0 := w.s
@@ -60,6 +61,12 @@ def main (args : List String) : IO Unit := do
           let i := min (w.count - 1) (p * 20 + ((r >>> 20) % 20).toNat)
           let v : Cube.V3 := ⟨if (r >>> 40) % 2 == 0 then 1.5 else -1.5, 1.0, 0.0⟩
           w := { w with s := Cube.wr3 w.s (i * Cube.BS + 7) v, forced := w.forced.set! i true }
+    -- AVBD_TARGET="x,y,z" (micrometres): cube 0 is driven to that point, unrotated, every tick (step 1's gate).
+    if let some spec := targetSpec then
+      let parts := (spec.splitOn ",").map (fun t => Float.ofInt t.trim.toInt! / 1.0e6)
+      let mut targets := FloatArray.mk (Array.replicate (w.count * 8) 0.0)
+      targets := ((((targets.set! 0 1.0).set! 1 parts[0]!).set! 2 parts[1]!).set! 3 parts[2]!).set! 4 1.0
+      w := { w with targets }
     let t0 ← IO.monoNanosNow
     w := Cube.step w
     -- An effect on the result, so the compiler cannot move the pure step past the clock.
