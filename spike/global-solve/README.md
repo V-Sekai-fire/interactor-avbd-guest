@@ -62,3 +62,12 @@ impulses given as root bounds, so Turbo only propagates to the positions. Timed 
 So one propagation fixpoint over 2,688 bytecodes costs ~0.24 ms native; the cold cost is the search (137 nodes, each a
 fixpoint from wide intervals). Estimates, not measured: under the FlowRV interpreter (~80x native) ~20 ms; under a JIT
 at 2-3x native ~0.5-0.7 ms. Caveats: vertical-only model; a tick where contacts open or close falls back to search.
+
+## E. The ladder (stopped by the owner 2026-12-07: "I give up. let's hard code the avbd solver")
+- Rung 2 (`rung2.py`, 37-brick pyramid + dropped brick): normal ticks warm, 1 node, ~60 us; the 3 impact ticks fall back to
+  a cold search, 38 nodes, 6.7 ms.
+- Rung 3, angle form (`rung3.py`, one tilting 2-D box): 0.46 s at tick 0, no solution at tick 3 (40,000 nodes).
+- Rung 3, points without rigidity (`rung3star.py`, 3 points — not the rotation star): 1-2 ms per tick, the box sinks
+  (each corner ~13x too soft), no solution at tick 4. With 3 linearised rigidity rows: no solution in 50,000 nodes even
+  at tick 0, at any tolerance (mixed-sign coupling: intervals stall, bisection wanders).
+- `rung3star5.py` (the 2-D rotation star, 5 points, 7 rigidity rows) was written and not run.
