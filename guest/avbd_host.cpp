@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <pthread.h>
+#include <cstdio>
+#include <ctime>
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -52,6 +54,10 @@ struct Sweep {
 	std::atomic<bool> stop{false};
 	// The job every core runs: phase 1 (one colour's blocks) or 2 (a share of the duals).
 	int phase = 0, sweep = 0, activeColour = 0, contactCount = 0;
+	// Phase 9: a parallel-for, element ranges split evenly over the cores.
+	void (*job)(void *, int, int, int) = nullptr;
+	void *jobContext = nullptr;
+	int jobCount = 0;
 	Grow<int32_t> blockStart, blockColour;
 	Grow<int32_t> threadSizes[MAX_THREADS];
 	GlobalParams_0 shared{};
@@ -62,6 +68,11 @@ struct Sweep {
 #endif
 	}
 	void runShare(int thread) {
+		if (phase == 9) {
+			const int lo = int(int64_t(jobCount) * thread / threads), hi = int(int64_t(jobCount) * (thread + 1) / threads);
+			if (lo < hi) job(jobContext, lo, hi, thread);
+			return;
+		}
 		Grow<int32_t> &mine = threadSizes[thread];
 		GlobalParams_0 g = shared;
 		g.sizes_0 = {mine.data(), mine.size()};
@@ -129,10 +140,48 @@ struct Sweep {
 	Start starts[MAX_THREADS];
 };
 Sweep *sweepState = nullptr;
+Sweep &sweepPool() {
+	if (!sweepState) { sweepState = new Sweep; sweepState->start(); }
+	return *sweepState;
+}
+// Spike profile (AVBD_PROFILE=1): seconds in the solve call, split into its serial and threaded parts.
+double profileSolve = 0, profileSweeps = 0, profileCopy = 0;
+long profileCalls = 0;
+double seconds() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+void profileReport() {
+	if (profileCalls) fprintf(stderr, "profile solve %.4f ms/tick (copy in+out %.4f, sweeps %.4f)\n",
+		profileSolve * 1e3 / profileCalls, profileCopy * 1e3 / profileCalls, profileSweeps * 1e3 / profileCalls);
+}
+}
+extern "C" void avbd_profile_contacts(double secondsSpent);
+extern "C" void avbd_parallel_for(int n, void (*fn)(void *, int, int, int), void *context);
+extern "C" int avbd_core_count();
+#define avbd_parallel_for_internal avbd_parallel_for
+double profileContacts = 0;
+extern "C" void avbd_profile_contacts(double secondsSpent) { profileContacts += secondsSpent; }
+// Runs fn over [0, n) split across the core pool (AVBD_THREADS); fn sees disjoint ranges.
+extern "C" void avbd_parallel_for(int n, void (*fn)(void *, int, int, int), void *context) {
+	Sweep &pool = sweepPool();
+	if (pool.threads <= 1 || n < 2 * pool.threads) {
+		if (n > 0) fn(context, 0, n, 0);
+		return;
+	}
+	pool.phase = 9;
+	pool.job = fn;
+	pool.jobContext = context;
+	pool.jobCount = n;
+	pool.runAll();
+}
+extern "C" int avbd_core_count() { return sweepPool().threads; }
+static void profileContactsReport() {
+	if (profileCalls) fprintf(stderr, "profile contacts %.4f ms/tick\n", profileContacts * 1e3 / profileCalls);
 }
 
 extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records, size_t count, size_t contacts,
 		size_t iterations, b_lean_obj_arg paramArray) {
+	const double profileStart = seconds();
+	static bool profileArmed = false;
+	if (!profileArmed) { profileArmed = true; atexit(profileReport); atexit(profileContactsReport); }
 	lean_object *s = lean_is_exclusive(state) ? state : lean_copy_float_array(state);
 	lean_object *r = lean_is_exclusive(records) ? records : lean_copy_byte_array(records);
 	float *contact = reinterpret_cast<float *>(lean_sarray_cptr(r));
@@ -155,8 +204,7 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	offsets.resize(count + 2);
 	cursor.resize(count + 2);
 	list.resize(contacts * 2 + 1);
-	if (!sweepState) { sweepState = new Sweep; sweepState->start(); }
-	Sweep &sweep = *sweepState;
+	Sweep &sweep = sweepPool();
 	sizes.resize(10);
 	for (int j = 0; j < 10; j++) sizes[j] = 0;
 	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts); sizes[2] = int32_t(iterations); sizes[3] = 0;
@@ -165,6 +213,15 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	for (size_t i = 0; i < count + 2; i++) colour[i] = 0;
 	const int blocks = sweep.blocks < int(count) ? sweep.blocks : int(count > 0 ? count : 1);
 	int colours = 1;
+	const bool split = blocks > 1 || sweep.threads > 1;
+	if (!(blocks > 1)) {
+		sweep.blockStart.resize(2);
+		sweep.blockStart[0] = 0;
+		sweep.blockStart[1] = int(count);
+		sweep.blockColour.resize(1);
+		sweep.blockColour[0] = 0;
+		sweep.blocks = 1;
+	}
 	if (blocks > 1) {
 		auto blockOf = [&](size_t i) { return int(i * size_t(blocks) / count); };
 		sweep.blockStart.resize(blocks + 1);
@@ -197,11 +254,29 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
-	if (blocks <= 1) {
+	const double kernelStart = seconds();
+	profileCopy += kernelStart - profileStart;
+	struct BodyJob { GlobalParams_0 g; int phase; };
+	auto bodyRange = [](void *context, int lo, int hi, int) {
+		BodyJob *job = static_cast<BodyJob *>(context);
+		int32_t local[10];
+		for (int j = 0; j < 10; j++) local[j] = job->g.sizes_0[j];
+		local[4] = job->phase;
+		local[5] = lo;
+		local[6] = hi;
+		GlobalParams_0 mine = job->g;
+		mine.sizes_0 = {local, 10};
+		ComputeVaryingInput input{};
+		input.endGroupID = {1, 1, 1};
+		main_0(&input, nullptr, &mine);
+	};
+	if (!split) {
 		main_0(&v, nullptr, &g);
 	} else {
 		sizes[4] = 0;
 		main_0(&v, nullptr, &g);
+		BodyJob start{g, 5};
+		avbd_parallel_for_internal(int(count), bodyRange, &start);
 		sweep.shared = g;
 		sweep.contactCount = int(contacts);
 		int it = 0;
@@ -220,10 +295,12 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 			sweep.runAll();
 			it++;
 		}
-		sizes[4] = 3;
-		sizes[7] = it;
-		main_0(&v, nullptr, &g);
+		BodyJob finish{g, 3};
+		avbd_parallel_for_internal(int(count), bodyRange, &finish);
+		sizes[3] = it;
 	}
+	const double kernelEnd = seconds();
+	profileSweeps += kernelEnd - kernelStart;
 	// The kernel ran the step's start and end too: write back the pose, the velocities, and the step-start pose
 	// and last velocity the next step reads.
 	for (size_t i = 0; i < count; i++) {
@@ -236,6 +313,9 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		for (int j = 0; j < 6; j++) b[7 + j] = double(k[24 + j]);
 		cube_layout::carry(b);
 	}
+	profileCopy += seconds() - kernelEnd;
+	profileSolve += seconds() - profileStart;
+	profileCalls++;
 	lean_object *pair = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(pair, 0, s);
 	lean_ctor_set(pair, 1, r);

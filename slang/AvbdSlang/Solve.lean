@@ -439,7 +439,8 @@ def endStep : List SlangStmt :=
 
 /-- Phases for a host that runs the sweep on several cores (sizes[4]): 0 the step start, 1 the primal update of
     bodies sizes[5]..sizes[6] at sweep sizes[7] (sets sizes[8] when one moved), 2 the dual of contacts
-    sizes[5]..sizes[6], 3 the step end with sizes[7] sweeps; 4 the whole step on one core. -/
+    sizes[5]..sizes[6], 3 the step end of bodies sizes[5]..sizes[6]; 4 the whole step on one core; 5 the step start
+    of bodies sizes[5]..sizes[6] (after phase 0, the lists). -/
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
@@ -455,9 +456,15 @@ def mainFn : SlangFunctionDecl :=
       -- The first floor contact (the floor pass's records come last), from the floor body's own list.
       [ let1 U "nf0" (sel (lt (call "int" [.index (v "offsets") (v "nb")]) (call "int" [.index (v "offsets") (v "nb" + u 1)]))
           (call "int" [.index (v "list") (call "int" [.index (v "offsets") (v "nb")])]) (v "nc"))
-      , .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 4)))
+      , .ifThen (eq (v "phase") (u 4))
           [ forI "i" (u 0) (v "nb") beginStep
           , forI "i" (u 0) (v "nb" + u 1)
+              (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
+                :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
+      -- Phase 5: the step start of bodies lo..hi (the range ending at nb also takes the floor's d0).
+      , .ifThen (eq (v "phase") (u 5))
+          [ forI "i" (v "lo") (v "hi") beginStep
+          , forI "i" (v "lo") (v "hi" + sel (eq (v "hi") (v "nb")) (u 1) (u 0))
               (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
                 :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
       , .ifThen (eq (v "phase") (u 1))
@@ -468,8 +475,7 @@ def mainFn : SlangFunctionDecl :=
       , .ifThen (eq (v "phase") (u 2))
           [ forI "c" (v "lo") (call "min" [v "hi", v "nf0"]) (dual false)
           , forI "c" (call "max" [v "lo", v "nf0"]) (v "hi") (dual true) ] []
-      , .ifThen (eq (v "phase") (u 3))
-          [ forI "i" (u 0) (v "nb") endStep, set (.index (v "sizes") (u 3)) (.index (v "sizes") (u 7)) ] []
+      , .ifThen (eq (v "phase") (u 3)) [ forI "i" (v "lo") (v "hi") endStep ] []
       , .ifThen (eq (v "phase") (u 4))
           [ let1 U "it" (u 0)
           , let1 U "moved" (u 1)

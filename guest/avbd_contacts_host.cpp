@@ -17,6 +17,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <ctime>
+extern "C" void avbd_profile_contacts(double secondsSpent);
+extern "C" void avbd_parallel_for(int n, void (*fn)(void *, int, int, int), void *context);
+extern "C" int avbd_core_count();
 
 namespace {
 using cube_layout::BODY;
@@ -63,6 +67,8 @@ Grow<int32_t> pairIds, newMan, manOut, manCur;
 // (first, count) and each touching pair's manifold (b, first, count) bucketed by a, for the next step's match.
 extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, b_lean_obj_arg oldFloor,
 		b_lean_obj_arg oldManifolds, b_lean_obj_arg pairs, size_t count, size_t oldContacts, b_lean_obj_arg paramArray) {
+	timespec profileStart;
+	clock_gettime(CLOCK_MONOTONIC, &profileStart);
 	const double *d = lean_float_array_cptr(state);
 	const size_t npairs = lean_array_size(pairs);
 	const size_t most = 4 * npairs + 4 * count;
@@ -73,7 +79,8 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	newMan.resize(npairs * 4 + 4);
 	manOut.resize(count + 2 + npairs * 3 + 3);
 	manCur.resize(count + 2);
-	poly.resize(160);
+	const int cores = avbd_core_count();
+	poly.resize(160 * size_t(cores));
 	for (size_t r = 0; r < npairs; r++) {
 		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
 		size_t a = packed >> 16, b = packed & 65535;
@@ -116,7 +123,8 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	float *old = reinterpret_cast<float *>(lean_sarray_cptr(oldRecords));
 	lean_object *records = lean_alloc_sarray(1, 0, most * CONTACT * sizeof(float));
 	float *out = reinterpret_cast<float *>(lean_sarray_cptr(records));
-	sizes.resize(4);
+	sizes.resize(8);
+	for (int j = 0; j < 8; j++) sizes.ptr[j] = 0;
 	sizes.ptr[0] = int32_t(npairs);
 	sizes.ptr[1] = int32_t(count);
 	sizes.ptr[2] = oldValid ? 1 : 0;
@@ -137,7 +145,62 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		{speculate.ptr, speculate.n}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
-	contacts_main_0(&v, nullptr, &g);
+	// The narrowphase appends in pair order on one core; the records are one per request, so they split over the
+	// cores (avbd_parallel_for) and land in the same slots whatever the core count.
+	if (cores <= 1) {
+		sizes.ptr[4] = 1;
+		contacts_main_0(&v, nullptr, &g);
+	} else {
+		// Pairs over the cores into fixed slots (4 per pair), each core with its own clipping scratch; then
+		// compacted here in pair order, which is the order the one-core pass appends in.
+		avbd_parallel_for(int(npairs), [](void *context, int lo, int hi, int worker) {
+			ContactsGlobalParams_0 mine = *static_cast<ContactsGlobalParams_0 *>(context);
+			int32_t local[8];
+			for (int j = 0; j < 8; j++) local[j] = mine.sizes_0[j];
+			local[4] = 3;
+			local[5] = lo;
+			local[6] = hi;
+			mine.sizes_0 = {local, 8};
+			mine.poly_0 = {mine.poly_0.data + 160 * worker, 160};
+			ComputeVaryingInput input{};
+			input.endGroupID = {1, 1, 1};
+			contacts_main_0(&input, nullptr, &mine);
+		}, &g);
+		int32_t nreq = 0, nman = 0;
+		for (size_t pi = 0; pi < npairs; pi++) {
+			const int32_t added = newMan.ptr[pi * 4 + 3];
+			if (added == 0) continue;
+			const int32_t a = newMan.ptr[pi * 4], b = newMan.ptr[pi * 4 + 1];
+			const int32_t from = int32_t(pi * 4);
+			if (from != nreq) {
+				memmove(request.ptr + size_t(nreq) * KREQUEST, request.ptr + size_t(from) * KREQUEST,
+					size_t(added) * KREQUEST * sizeof(float));
+				memmove(range.ptr + size_t(nreq) * 2, range.ptr + size_t(from) * 2, size_t(added) * 2 * sizeof(int32_t));
+			}
+			newMan.ptr[nman * 4] = a;
+			newMan.ptr[nman * 4 + 1] = b;
+			newMan.ptr[nman * 4 + 2] = nreq;
+			newMan.ptr[nman * 4 + 3] = added;
+			nman++;
+			nreq += added;
+		}
+		sizes.ptr[0] = nreq;
+		sizes.ptr[3] = nman;
+		sizes.ptr[4] = 4;
+		contacts_main_0(&v, nullptr, &g);
+	}
+	avbd_parallel_for(sizes.ptr[0], [](void *context, int lo, int hi, int) {
+		ContactsGlobalParams_0 mine = *static_cast<ContactsGlobalParams_0 *>(context);
+		int32_t local[8];
+		for (int j = 0; j < 8; j++) local[j] = mine.sizes_0[j];
+		local[4] = 2;
+		local[5] = lo;
+		local[6] = hi;
+		mine.sizes_0 = {local, 8};
+		ComputeVaryingInput input{};
+		input.endGroupID = {1, 1, 1};
+		contacts_main_0(&input, nullptr, &mine);
+	}, &g);
 	lean_to_sarray(records)->m_size = size_t(sizes.ptr[0]) * CONTACT * sizeof(float);
 	// The kernel bucketed this step's manifolds by body a (a counting sort): offsets per body, then entries.
 	const size_t manInts = count + 2 + size_t(sizes.ptr[3]) * 3;
@@ -146,6 +209,9 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	lean_object *rest = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(rest, 0, floors);
 	lean_ctor_set(rest, 1, manifolds);
+	timespec profileEnd;
+	clock_gettime(CLOCK_MONOTONIC, &profileEnd);
+	avbd_profile_contacts((profileEnd.tv_sec - profileStart.tv_sec) + (profileEnd.tv_nsec - profileStart.tv_nsec) * 1e-9);
 	lean_object *triple = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(triple, 0, records);
 	lean_ctor_set(triple, 1, rest);

@@ -93,7 +93,7 @@ def manifoldBuckets : List SlangStmt :=
     reduced to at most four points; each point becomes a request, matched against last step's manifold of the pair
     (`oldMan`, bucketed by body a). The new manifolds go to `newMan` in pair order, then into buckets in `manOut`. Works in a's
     frame, so only differences enter float. -/
-def pairPass : List SlangStmt :=
+def pairPass (slotted : Bool := false) : List SlangStmt :=
   let half := v "half"
   -- The detection margin: the slop plus the pair's speculative reach (pairIn.w, the host's predictive sweep), so a
   -- closing pair has its contacts, at zero force, before it meets.
@@ -189,14 +189,17 @@ def pairPass : List SlangStmt :=
             , let1 F3 "xa" (sel (v "refIsA") (v "onRef") (v "onInc"))
             , let1 F3 "xb" (sel (v "refIsA") (v "onInc") (v "onRef")) ]
             ++ emitPair (v "nab") (v "xa") (v "xb")) ]
-  [ let1 U "nreq" (u 0), let1 U "nman" (u 0)
+  [ set (v "nreq") (u 0), let1 U "nman" (u 0)
   , let1 F "half" (pv 8)
   , let1 U "npairs" (call "int" [.index (v "sizes") (u 0)])
   , let1 U "ncount" (call "int" [.index (v "sizes") (u 1)])
   -- sizes[2] is 1 when oldMan holds last step's manifolds of this many cubes: offsets per body, then entries.
   , let1 U "nold" (call "int" [.index (v "sizes") (u 2)])
   , let1 U "manBase" (v "ncount" + u 2)
-  , forI "pi" (u 0) (v "npairs") (
+  , forI "pi" (if slotted then v "plo" else u 0) (if slotted then v "phi" else v "npairs") (
+      -- Slotted (phase 3, several cores): pair pi's requests go to slots pi*4.., its manifold to newMan[pi]; the
+      -- host compacts them in pair order afterwards, so the result is the same on any core count.
+      (if slotted then [ set (v "nreq") (v "pi" * u 4), set (.index (v "newMan") (v "pi" * u 4 + u 3)) (u 0) ] else []) ++
       [ let1 U "a" (call "int" [.index (v "pairIds") (v "pi" * u 2)])
       , let1 U "b" (call "int" [.index (v "pairIds") (v "pi" * u 2 + u 1)])
       , let1 F3 "d" (mem (.index (v "pairIn") (v "pi")) "xyz")
@@ -220,15 +223,17 @@ def pairPass : List SlangStmt :=
                           [ set (v "oldFirst") (call "int" [.index (v "oldMan") (v "manBase" + v "mi" * u 3 + u 1)])
                           , set (v "oldCount") (call "int" [.index (v "oldMan") (v "manBase" + v "mi" * u 3 + u 2)]) ] [] ] ] []
               , let1 U "first" (v "nreq"), let1 U "added" (u 0)
+              , let1 U "slot" (if slotted then v "pi" else v "nman")
               , .ifThen (gt (v "edgeSep") (v "faceSep" + f 0.01)) edgeCase faceCase
               , .ifThen (gt (v "added") (u 0))
-                  [ set (.index (v "newMan") (v "nman" * u 4)) (v "a")
-                  , set (.index (v "newMan") (v "nman" * u 4 + u 1)) (v "b")
-                  , set (.index (v "newMan") (v "nman" * u 4 + u 2)) (v "first")
-                  , set (.index (v "newMan") (v "nman" * u 4 + u 3)) (v "added")
-                  , set (v "nman") (v "nman" + u 1) ] [] ]) [] ]) [] ])
-  , set (.index (v "sizes") (u 0)) (v "nreq")
-  , set (.index (v "sizes") (u 3)) (v "nman") ] ++ manifoldBuckets
+                  [ set (.index (v "newMan") (v "slot" * u 4)) (v "a")
+                  , set (.index (v "newMan") (v "slot" * u 4 + u 1)) (v "b")
+                  , set (.index (v "newMan") (v "slot" * u 4 + u 2)) (v "first")
+                  , set (.index (v "newMan") (v "slot" * u 4 + u 3)) (v "added")
+                  , set (v "nman") (v "nman" + u 1) ] [] ]) [] ]) [] ]) ] ++
+  (if slotted then [] else
+    [ set (.index (v "sizes") (u 0)) (v "nreq")
+    , set (.index (v "sizes") (u 3)) (v "nman") ] ++ manifoldBuckets)
 
 
 
@@ -348,9 +353,31 @@ def record (floor : Bool) : List SlangStmt :=
 def buildFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
+    -- Phases (sizes[4]) for a host on several cores: 0 everything; 1 the narrowphase (pairs, then floor), leaving
+    -- the pair requests' count in sizes[7]; 2 the records of requests sizes[5]..sizes[6] (independent per request).
     body := (([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map (fun k => let1 F s!"p{k}" (param k)))
-      ++ pairPass ++ [let1 U "npair" (call "int" [.index (v "sizes") (u 0)])] ++ floorPass
-      ++ [ forI "r" (u 0) (v "npair") (record false), forI "r" (v "npair") (v "nreq") (record true) ] }
+      ++ [ let1 U "phase" (call "int" [.index (v "sizes") (u 4)]), let1 U "nreq" (u 0), let1 U "npair" (u 0)
+         , .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 1)))
+             (pairPass ++ [set (v "npair") (call "int" [.index (v "sizes") (u 0)])] ++ floorPass
+               ++ [set (.index (v "sizes") (u 7)) (v "npair")]) []
+         , .ifThen (eq (v "phase") (u 0))
+             [ forI "r" (u 0) (v "npair") (record false), forI "r" (v "npair") (v "nreq") (record true) ] []
+         -- Phase 3: pairs sizes[5]..sizes[6] into their slots. Phase 4, after the host compacted them (sizes[0] the
+         -- pair requests, sizes[3] the manifolds): the manifold buckets and the floor narrowphase.
+         , .ifThen (eq (v "phase") (u 3))
+             ([ let1 U "plo" (call "int" [.index (v "sizes") (u 5)]), let1 U "phi" (call "int" [.index (v "sizes") (u 6)]) ]
+               ++ pairPass true) []
+         , .ifThen (eq (v "phase") (u 4))
+             [ let1 U "ncount" (call "int" [.index (v "sizes") (u 1)])
+             , let1 U "manBase" (v "ncount" + u 2)
+             , let1 U "nman" (call "int" [.index (v "sizes") (u 3)])
+             , .ifThen (eq (u 1) (u 1)) manifoldBuckets []
+             , set (v "npair") (call "int" [.index (v "sizes") (u 0)]) ] []
+         , .ifThen (eq (v "phase") (u 4)) (floorPass ++ [set (.index (v "sizes") (u 7)) (v "npair")]) []
+         , .ifThen (eq (v "phase") (u 2))
+             [ set (v "npair") (call "int" [.index (v "sizes") (u 7)])
+             , forI "r" (call "int" [.index (v "sizes") (u 5)]) (call "min" [call "int" [.index (v "sizes") (u 6)], v "npair"]) (record false)
+             , forI "r" (call "max" [call "int" [.index (v "sizes") (u 5)], v "npair"]) (call "int" [.index (v "sizes") (u 6)]) (record true) ] [] ] }
 
 def contactsModule : SlangShaderModule :=
   { globals := [ bnd 0 "request" (.rwBuf F), bnd 1 "oldRange" (.rwBuf U), bnd 2 "rotation" (.roBuf F4),
