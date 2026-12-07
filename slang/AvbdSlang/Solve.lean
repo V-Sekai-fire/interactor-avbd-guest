@@ -317,6 +317,8 @@ def stampPass (floor : Bool) (lo hi : E) (names : List String) (grad : Option St
 def pass2Entries : List String :=
   ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
 
+def colourOf (i : E) : E := call "int" [.index (v "colour") i]
+
 /-- Pass 1 over body i's list entries lo..hi: each contact's force, its stiffness and signed force to the scratch `kf`
     (one slot per list entry), and the linear block. On a floor contact body i is side B. -/
 def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
@@ -328,7 +330,11 @@ def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
     -- Past the first sweep, cv is the dual's own when neither end moved since: the other end is static or not
     -- yet updated in this sweep (the same operations on the same values, so exact).
     , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
-    , .ifThen (andE (gt (v "it") (u 0)) (if floor then .var "true" else gt (v "other") (v "i")))
+    -- Bodies sweep colour by colour (block colours; all 0 = the plain index order), so the other end is not yet
+    -- updated when its colour is later, or it shares the colour (then its block) and a later index.
+    , .ifThen (andE (gt (v "it") (u 0)) (if floor then .var "true" else
+        orE (gt (colourOf (v "other")) (colourOf (v "i")))
+          (andE (eq (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i")))))
         [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
     ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
     ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
@@ -431,6 +437,9 @@ def endStep : List SlangStmt :=
   ++ [let1 F3 "w" (call "quatDiff" [ld4 body (o + u 3), ld4 body (o + u 7)] * (f 1.0 / pv 6))]
   ++ st3 body (o + u 27) (v "w")
 
+/-- Phases for a host that runs the sweep on several cores (sizes[4]): 0 the step start, 1 the primal update of
+    bodies sizes[5]..sizes[6] at sweep sizes[7] (sets sizes[8] when one moved), 2 the dual of contacts
+    sizes[5]..sizes[6], 3 the step end with sizes[7] sweeps; 4 the whole step on one core. -/
 def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
@@ -438,24 +447,39 @@ def mainFn : SlangFunctionDecl :=
       (let1 U "nb" (call "int" [.index (v "sizes") (u 0)])
         :: let1 U "nc" (call "int" [.index (v "sizes") (u 1)])
         :: let1 U "ni" (call "int" [.index (v "sizes") (u 2)])
+        :: let1 U "phase" (call "int" [.index (v "sizes") (u 4)])
+        :: let1 U "lo" (call "int" [.index (v "sizes") (u 5)])
+        :: let1 U "hi" (call "int" [.index (v "sizes") (u 6)])
         :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
-      csr ++
+      [ .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 4))) csr [] ] ++
       -- The first floor contact (the floor pass's records come last), from the floor body's own list.
       [ let1 U "nf0" (sel (lt (call "int" [.index (v "offsets") (v "nb")]) (call "int" [.index (v "offsets") (v "nb" + u 1)]))
-          (call "int" [.index (v "list") (call "int" [.index (v "offsets") (v "nb")])]) (v "nc")) ] ++
-      [ forI "i" (u 0) (v "nb") beginStep
-      , forI "i" (u 0) (v "nb" + u 1)
-          (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
-            :: st3 body (v "i" * u 32 + u 20) (v "d0"))
-      , let1 U "it" (u 0)
-      , let1 U "moved" (u 1)
-      , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
-          [ set (v "moved") (u 0)
-          , forI "i" (u 0) (v "nb") primal
-          , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
-          , set (v "it") (v "it" + u 1) ]
-      , forI "i" (u 0) (v "nb") endStep
-      , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] }
+          (call "int" [.index (v "list") (call "int" [.index (v "offsets") (v "nb")])]) (v "nc"))
+      , .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 4)))
+          [ forI "i" (u 0) (v "nb") beginStep
+          , forI "i" (u 0) (v "nb" + u 1)
+              (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
+                :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
+      , .ifThen (eq (v "phase") (u 1))
+          [ let1 U "it" (call "int" [.index (v "sizes") (u 7)])
+          , let1 U "moved" (u 0)
+          , forI "i" (v "lo") (v "hi") primal
+          , .ifThen (eq (v "moved") (u 1)) [set (.index (v "sizes") (u 8)) (u 1)] [] ] []
+      , .ifThen (eq (v "phase") (u 2))
+          [ forI "c" (v "lo") (call "min" [v "hi", v "nf0"]) (dual false)
+          , forI "c" (call "max" [v "lo", v "nf0"]) (v "hi") (dual true) ] []
+      , .ifThen (eq (v "phase") (u 3))
+          [ forI "i" (u 0) (v "nb") endStep, set (.index (v "sizes") (u 3)) (.index (v "sizes") (u 7)) ] []
+      , .ifThen (eq (v "phase") (u 4))
+          [ let1 U "it" (u 0)
+          , let1 U "moved" (u 1)
+          , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
+              [ set (v "moved") (u 0)
+              , forI "i" (u 0) (v "nb") primal
+              , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
+              , set (v "it") (v "it" + u 1) ]
+          , forI "i" (u 0) (v "nb") endStep
+          , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] [] ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
   { name, type := t, binding := some n, space := some 0 }
@@ -463,7 +487,7 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
-                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F) ]
+                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang
