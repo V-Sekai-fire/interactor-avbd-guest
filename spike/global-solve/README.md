@@ -49,3 +49,16 @@ Absolute coordinates (`tower64.py`, `pyramid64.py`, `OFF` = 1.5e17 um, 1 AU from
 
 int64 fixes the coordinate range (absolute um at solar-system scale, if variables stay a few bits inside the
 sentinel), and only that: the pyramid is 10% slower and still ~95x the 2 ms tick; rotation and friction stay nonlinear.
+
+## D. Warm start, native (owner: "what happens if we run turbo inside jit" / "natively")
+The 173 ms above is already native (Slang -> C++, g++ -O2). Warm start: the pyramid with last tick's contact flags and
+impulses given as root bounds, so Turbo only propagates to the positions. Timed inside the process around `solve`:
+
+| pyramid 136, int32, native, one core | nodes | solve |
+|---|---|---|
+| cold (search from nothing) | 137 | 175 ms |
+| warm (flags + impulses from the last tick) | 1 | 0.24 ms |
+
+So one propagation fixpoint over 2,688 bytecodes costs ~0.24 ms native; the cold cost is the search (137 nodes, each a
+fixpoint from wide intervals). Estimates, not measured: under the FlowRV interpreter (~80x native) ~20 ms; under a JIT
+at 2-3x native ~0.5-0.7 ms. Caveats: vertical-only model; a tick where contacts open or close falls back to search.
