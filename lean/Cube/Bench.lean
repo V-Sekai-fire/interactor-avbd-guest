@@ -3,6 +3,7 @@ import Cube.Engine
 /-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, 7 a person on a chair, anything else one level. -/
 def restLevel (layout count i : Nat) : Nat :=
   if layout == 7 then (Cube.CHAIR_PERSON[i]!).2.1
+  else if layout == 8 then (i % 20) / 4
   else if layout == 5 then i
   else if layout == 6 then
     let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
@@ -25,11 +26,34 @@ def main (args : List String) : IO Unit := do
     | none => w0
   if let some b := args[7]? then w := { w with beta := b.toNat!.toFloat }
   if let some m := args[8]? then w := { w with penaltyMin := m.toNat!.toFloat }
+  if (← IO.getEnv "AVBD_SLEEP") == some "1" then w := { w with sleep := true }
   let start0 := w.s
+  -- AVBD_POKE_SECONDS=R: each player (20 cubes, layout 8) shoves one of its cubes at 1.5 m/s about once every R
+  -- seconds, chosen by a hash of (seed, tick, player); the realistic activity for the CPK score.
+  let pokeSeconds := ((← IO.getEnv "AVBD_POKE_SECONDS").getD "0").toNat!
+  let players := (w.count + 19) / 20
+  let mut tailNanos := 0
+  let mut worstNanos := 0
   let start ← IO.monoNanosNow
-  for _ in [0:ticks] do
+  for t in [0:ticks] do
+    if pokeSeconds > 0 then
+      w := { w with forced := Array.replicate w.count false }
+      for p in [0:players] do
+        let r := Cube.splitmix ((seed.toUInt64 * 1000003 + t.toUInt64) * 1000033 + p.toUInt64)
+        if (r % (pokeSeconds * 64).toUInt64) == 0 then
+          let i := min (w.count - 1) (p * 20 + ((r >>> 20) % 20).toNat)
+          let v : Cube.V3 := ⟨if (r >>> 40) % 2 == 0 then 1.5 else -1.5, 1.0, 0.0⟩
+          w := { w with s := Cube.wr3 w.s (i * Cube.BS + 7) v, forced := w.forced.set! i true }
+    let t0 ← IO.monoNanosNow
     w := Cube.step w
+    -- An effect on the result, so the compiler cannot move the pure step past the clock.
+    if w.s.size == 0 then IO.eprintln "empty"
+    let t1 ← IO.monoNanosNow
+    if 2 * t >= ticks then
+      tailNanos := tailNanos + (t1 - t0)
+      worstNanos := max worstNanos (t1 - t0)
   let stop ← IO.monoNanosNow
+  IO.eprintln s!"tail ms_mean {tailNanos.toFloat / 1.0e6 / (ticks - ticks / 2).toFloat} ms_worst {worstNanos.toFloat / 1.0e6} awake_end {(w.quiet.filter (· < Cube.SLEEP_TICKS)).size}"
   -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz qw qx qy qz" per line, for the MuJoCo oracle.
   if let some path ← IO.getEnv "AVBD_DUMP" then
     let line := fun (st : FloatArray) (i : Nat) =>

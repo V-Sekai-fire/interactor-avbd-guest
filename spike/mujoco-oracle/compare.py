@@ -28,7 +28,7 @@ start, mine = read(dump)
 _, ref = read(oracle)
 n = len(mine)
 side = max(k for k in range(1, 33) if k ** 3 <= n)
-levels = chair_levels() if layout == 7 else [i if layout == 5 else (i // (side * side) if layout == 6 else 0) for i in range(n)]
+levels = chair_levels() if layout == 7 else [i if layout == 5 else (i // (side * side) if layout == 6 else ((i % 20) // 4 if layout == 8 else 0)) for i in range(n)]
 rest = 0.1 if layout == 7 else 0.1   # cube centre at rest on level 0
 pitch = 0.2
 

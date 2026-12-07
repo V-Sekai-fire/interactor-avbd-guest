@@ -204,6 +204,10 @@ structure World where
   records : ByteArray := ByteArray.empty
   /-- Last step's floor contacts per cube, (first, count) as int32 bytes, which the contact kernel matches against. -/
   floorRanges : ByteArray := ByteArray.empty
+  /-- Ticks each cube has stayed under the sleep speeds; an island whose cubes all reach SLEEP_TICKS sleeps. -/
+  quiet : Array Nat := #[]
+  /-- Island sleep on (the bench's AVBD_SLEEP=1, and the live world). -/
+  sleep : Bool := false
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -277,9 +281,23 @@ def blockPosition (i count : Nat) : V3 :=
   ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_222, F_0_12 + y.toFloat * F_0_22,
    (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_222⟩
 
-/-- Layouts 5 (a tower), 6 (a cube block) and 7 (CHAIR_PERSON) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
+/-- Layout 8, the scaled-down CPK world: players of 20 cubes each (a 2 x 2 x 5 stack, 2 cm vertical gaps), on a
+    square grid 2 m apart. -/
+def cpkPosition (i count : Nat) : V3 :=
+  let players := (count + 19) / 20
+  let side := (List.range 1025).foldl (fun a k => if (k - 1) * (k - 1) < players then k else a) 1
+  let p := i / 20
+  let k := i % 20
+  let px := (p % side).toFloat - (side - 1).toFloat * F_0_5
+  let pz := (p / side).toFloat - (side - 1).toFloat * F_0_5
+  ⟨px * 2.0 + ((k % 2).toFloat - F_0_5) * F_0_222, F_0_12 + (k / 4).toFloat * F_0_22,
+   pz * 2.0 + (((k / 2) % 2).toFloat - F_0_5) * F_0_222⟩
+
+/-- Layouts 5 (a tower), 6 (a cube block), 7 (CHAIR_PERSON) and 8 (cpkPosition) for the frontier harness: 2 cm
+    vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
-  if layout == 7 then
+  if layout == 8 then cpkPosition i count
+  else if layout == 7 then
     let (x, level, z) := CHAIR_PERSON[i]!
     -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
     -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
@@ -298,7 +316,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 7 then harnessPosition i count layout else startPosition i count layout
+    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
@@ -307,7 +325,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) false
   return world
 
 /-! ## Contacts -/
@@ -557,11 +575,86 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
 
+/-- Island sleep (like Jolt's 0.5 s at 0.03 m/s): a cube is quiet while every point of it moves slower than
+    SLEEP_SPEED; an island sleeps once all its cubes have been quiet SLEEP_TICKS ticks. -/
+def SLEEP_SPEED : Float := 0.03
+def SLEEP_TICKS : Nat := 32
+
+@[extern "cube_sleep_gather"] opaque sleepGather (s : @& FloatArray) (records floor manifolds awake : @& ByteArray)
+  (count : USize) : FloatArray × ByteArray × ByteArray × ByteArray
+@[extern "cube_sleep_scatter"] opaque sleepScatter (s : FloatArray) (compact : @& FloatArray)
+  (records floor manifolds awake : @& ByteArray) (count : USize) : FloatArray × ByteArray × ByteArray × ByteArray
+
+/-- Which cubes the step solves: islands with a cube not yet quiet, then every island a candidate pair joins to
+    one of those, until none does. -/
+def awakeMask (w : World) (pairs island : Array Nat) : Array Bool := Id.run do
+  let count := w.count
+  let quiet := if w.quiet.size == count then w.quiet else Array.replicate count 0
+  let mut islandAwake := Array.replicate (count + 1) false
+  for i in [0:count] do
+    if quiet[i]! < SLEEP_TICKS || w.forced[i]! then islandAwake := islandAwake.set! island[i]! true
+  let mut changed := true
+  while changed do
+    changed := false
+    for p in pairs do
+      let ia := island[p / 65536]!
+      let ib := island[p % 65536]!
+      if islandAwake[ia]! != islandAwake[ib]! then
+        islandAwake := (islandAwake.set! ia true).set! ib true
+        changed := true
+  return (Array.range count).map (fun i => islandAwake[island[i]!]!)
+
+/-- Quiet ticks after the step: a solved cube counts up while slow, restarts when not; a sleeper keeps its count. -/
+def updateQuiet (w : World) (awake : Array Bool) : Array Nat := Id.run do
+  let mut quiet := if w.quiet.size == w.count then w.quiet else Array.replicate w.count 0
+  for i in [0:w.count] do
+    if awake[i]! then
+      let o := i * BS
+      let v := rd3 w.s (o + 7)
+      let a := rd3 w.s (o + 10)
+      let slow := v.dot v < SLEEP_SPEED * SLEEP_SPEED && a.dot a * (BOUND * BOUND) < SLEEP_SPEED * SLEEP_SPEED
+      quiet := quiet.set! i (if slow && !w.forced[i]! then quiet[i]! + 1 else 0)
+  return quiet
+
+def stepAll (w : World) (ns : FloatArray) (pairs island : Array Nat) : World :=
+  let count := w.count
+  let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
+    w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
+  let contacts := records.size / (CS * 4)
+  let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
+    (kernelParams w.beta w.gravity)
+  { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
+
+/-- The kernel step over the awake cubes only (sleepGather's compact world), written back by sleepScatter. -/
+def stepAwake (w : World) (ns : FloatArray) (pairs island : Array Nat) (awake : Array Bool) : World := Id.run do
+  let count := w.count
+  let mask := ByteArray.mk (awake.map (fun b => if b then (1 : UInt8) else 0))
+  let mut index := Array.replicate (count + 1) 0
+  let mut next := 0
+  for i in [0:count] do
+    if awake[i]! then
+      index := index.set! i next
+      next := next + 1
+  let compactPairs := (pairs.filter (fun p => awake[p / 65536]! && awake[p % 65536]!)).map
+    (fun p => index[p / 65536]! * 65536 + index[p % 65536]!)
+  let (cs, oldRecords, oldFloor, oldManifolds) := sleepGather ns w.records w.floorRanges w.manifolds mask count.toUSize
+  let (records, floorRanges, manifolds) := buildContacts cs oldRecords oldFloor oldManifolds compactPairs
+    next.toUSize (oldRecords.size / (CS * 4)).toUSize (contactParams w.margin w.penaltyMin w.gravity)
+  let contacts := records.size / (CS * 4)
+  let (cs, records) := avbdSolve cs records next.toUSize contacts.toUSize w.iterations.toUSize
+    (kernelParams w.beta w.gravity)
+  let (s, records, floorRanges, manifolds) := sleepScatter ns cs records floorRanges manifolds mask count.toUSize
+  return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
+
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
   let ns := floatPrefix w.s bodyEnd.toUSize bodyEnd.toUSize
   let (pairs, island) := broadphase ns count.toUSize (F_2_0 * BOUND + w.margin) ISLAND_REACH BOUND DT
+  if w.kernel && w.sleep then
+    let awake := awakeMask w pairs island
+    let w := if awake.all id then stepAll w ns pairs island else stepAwake w ns pairs island awake
+    return { w with quiet := updateQuiet w awake }
   let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
     w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
