@@ -130,8 +130,20 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	sizes.ptr[2] = oldValid ? 1 : 0;
 	sizes.ptr[3] = 0;
 	const double *p = lean_float_array_cptr(paramArray);
-	params.resize(12);
-	for (int j = 0; j < 12; j++) params.ptr[j] = float(p[j]);
+	params.resize(13);
+	for (int j = 0; j < 13; j++) params.ptr[j] = float(p[j]);
+	// Spike knobs for the MuJoCo oracle: AVBD_MARGIN_UM the detection margin, AVBD_REST_UM the rest depth.
+	for (auto [name, slot] : {std::pair{"AVBD_MARGIN_UM", 0}, std::pair{"AVBD_REST_UM", 12}})
+		if (const char *text = getenv(name); text && *text) {
+			int micro = 0;
+			while (*text >= '0' && *text <= '9') micro = micro * 10 + (*text++ - '0');
+			params.ptr[slot] = float(micro) * 1e-6f;
+		}
+	if (const char *alpha = getenv("AVBD_ALPHA_MILLI"); alpha && *alpha) {
+		int milli = 0;
+		while (*alpha >= '0' && *alpha <= '9') milli = milli * 10 + (*alpha++ - '0');
+		params.ptr[3] = float(milli) / 1000.0f;
+	}
 	// Each cube's speculative reach over the floor.
 	speculate.resize(count + 1);
 	for (size_t i = 0; i < count; i++) speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]));

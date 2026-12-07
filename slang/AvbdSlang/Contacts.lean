@@ -298,8 +298,9 @@ def record (floor : Bool) : List SlangStmt :=
       | 1 => call "float3" [-(y a), x a, zero]
       | _ => call "float3" [zero, z a, -(y a)]
     else cross a (v (match row with | 0 => "n" | 1 => "t1" | _ => "t2"))
-  let rec3 : E := if floor then call "float3" [-(y (v "d")) + pv 0, -(z (v "d")), x (v "d")]
-    else call "float3" [dot (v "n") (v "d") + pv 0, dot (v "t1") (v "d"), dot (v "t2") (v "d")]
+  -- C0's normal row carries the rest depth (params[12]): the depth a resting contact settles at.
+  let rec3 : E := if floor then call "float3" [-(y (v "d")) + pv 12, -(z (v "d")), x (v "d")]
+    else call "float3" [dot (v "n") (v "d") + pv 12, dot (v "t1") (v "d"), dot (v "t2") (v "d")]
   [ let1 U "ro" (v "r" * u 16)
       , let1 U "a" (call "int" [.index (v "request") ro])
       , let1 U "b" (call "int" [.index (v "request") (ro + u 1)])
@@ -355,7 +356,7 @@ def buildFn : SlangFunctionDecl :=
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     -- Phases (sizes[4]) for a host on several cores: 0 everything; 1 the narrowphase (pairs, then floor), leaving
     -- the pair requests' count in sizes[7]; 2 the records of requests sizes[5]..sizes[6] (independent per request).
-    body := (([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).map (fun k => let1 F s!"p{k}" (param k)))
+    body := (([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12]).map (fun k => let1 F s!"p{k}" (param k)))
       ++ [ let1 U "phase" (call "int" [.index (v "sizes") (u 4)]), let1 U "nreq" (u 0), let1 U "npair" (u 0)
          , .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 1)))
              (pairPass ++ [set (v "npair") (call "int" [.index (v "sizes") (u 0)])] ++ floorPass

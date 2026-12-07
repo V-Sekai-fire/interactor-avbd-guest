@@ -414,6 +414,8 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	params[8] = float(rhoMilli) / 1000.0f;
 	params[0] = float(p[1]); params[1] = float(p[2]); params[2] = float(p[3]); params[3] = float(p[4]);
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
+	// Spike: AVBD_ALPHA_MILLI overrides the stabilisation share (MuJoCo oracle: the kept share sets the stack's sag).
+	if (const int alphaMilli = environmentNumber("AVBD_ALPHA_MILLI", -1); alphaMilli >= 0) params[0] = float(alphaMilli) / 1000.0f;
 	GlobalParams_0 g{{body.data(), body.size()}, {contact, contacts * CONTACT}, {offsets.data(), offsets.size()},
 		{list.data(), list.size()}, {sizes.data(), sizes.size()}, {params.data(), params.size()}, {cursor.data(), cursor.size()},
 		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}, {cheb.data(), cheb.size()}};

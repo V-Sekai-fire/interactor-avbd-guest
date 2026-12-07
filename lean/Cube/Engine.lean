@@ -93,7 +93,8 @@ def DT : Float := 0.015625
 -- AVBD (Giles et al. 2025, after savant117/avbd-demo3d): its defaults, with the collision margin scaled from
 -- the demo's 1 m boxes to these 0.2 m cubes.
 def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06: 3 holds every level 8/8, 2 loses four
-def ALPHA : Float := 0.99 -- stabilisation: share of the step-start error kept
+-- MuJoCo oracle 2026-12-07: 0.99 left about 1 mm of sag per contact layer; 0.9 passes every level 8/8.
+def ALPHA : Float := 0.9 -- stabilisation: share of the step-start error kept
 -- Penalty ramp and floor; frontier harness 2026-12-06: (1e5, 1) passed the person-on-a-chair 5/8, (3e5, 1e3) passes
 -- every level 8/8 and 16/16 held-out chair seeds; 1e4 lost the 8-tower, 1e6 the chair.
 def BETA : Float := 300000.0
@@ -101,6 +102,8 @@ def GAMMA : Float := 0.999 -- warm-start decay
 def PENALTY_MIN : Float := 1000.0
 def PENALTY_MAX : Float := 10000000000.0
 def MARGIN : Float := 0.002
+-- The depth a resting contact settles at. The demo used the margin (2 mm per stacked layer against MuJoCo's 0.04).
+def REST_DEPTH : Float := 0.0005
 def STICK_THRESHOLD : Float := 0.00001
 
 -- Body record: p 0..2, q 3..6 (w x y z), v 7..9, w 10..12, initial p 13..15, initial q 16..19,
@@ -323,7 +326,9 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 @[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
 def contactParams (margin penaltyMin gravity : Float) : FloatArray :=
-  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF, DT, gravity]⟩
+  -- Defect 2's wide margin is also its rest depth, so the planted sag still shows.
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF, DT, gravity,
+     if margin > MARGIN then margin else REST_DEPTH]⟩
 
 /-! ## Solver -/
 

@@ -30,6 +30,14 @@ def main (args : List String) : IO Unit := do
   for _ in [0:ticks] do
     w := Cube.step w
   let stop ← IO.monoNanosNow
+  -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz qw qx qy qz" per line, for the MuJoCo oracle.
+  if let some path ← IO.getEnv "AVBD_DUMP" then
+    let line := fun (st : FloatArray) (i : Nat) =>
+      let p := Cube.position st i
+      let q := Cube.rdQ st (i * Cube.BS + 3)
+      s!"{i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
+    let rows := (List.range w.count).map (line start0) ++ ["end"] ++ (List.range w.count).map (line w.s)
+    IO.FS.writeFile path (String.intercalate "\n" rows ++ "\n")
   let mut worstY := 0.0
   let mut worstH := 0.0
   let mut speed := 0.0
