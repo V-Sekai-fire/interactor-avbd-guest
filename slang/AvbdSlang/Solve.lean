@@ -130,26 +130,26 @@ def floorDot (r : Nat) (x : E) : E :=
 
 /-- The constraint value cv of the record at `co` from the body deltas (Taylor form about the step start). -/
 def evaluateCv (floor : Bool) : List SlangStmt :=
-  let co := v "co"
+  let co := v "contact_offset"
   let row (j : E) (ja jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - pv 0) + dot j (v "dla") + dot (v ja) (v "daa") - dot j (v "dlb") - dot (v jb) (v "dab")
   -- Floor rows: the basis row is a signed axis, the angular row zero along it.
   let rowB (r : Nat) (jb : String) (c0 : E) : E :=
     c0 * (f 1.0 - pv 0) - floorDot r (v "dlb") - dotSkip (floorAxis r) (v jb) (v "dab")
   [ let1 F3 "jb0" (ld3 contact (co + u 37)), let1 F3 "jb1" (ld3 contact (co + u 40)), let1 F3 "jb2" (ld3 contact (co + u 43))
-  , let1 F3 "dlb" (ld3 body (v "ob"))
-  , let1 F3 "dab" (ld3 body (v "ob" + u 20))
+  , let1 F3 "dlb" (ld3 body (v "offset_b"))
+  , let1 F3 "dab" (ld3 body (v "offset_b" + u 20))
   , let1 F3 "c0" (ld3 contact (co + u 17)) ] ++
   -- A on the floor (static, its deltas zero) adds nothing: skip its terms and loads.
   (if floor then
-    [ set (v "cv") (call "float3"
+    [ set (v "constraint_value") (call "float3"
         [ rowB 0 "jb0" (mem (v "c0") "x"), rowB 1 "jb1" (mem (v "c0") "y")
         , rowB 2 "jb2" (mem (v "c0") "z") ]) ]
   else
     [ let1 F3 "ja0" (ld3 contact (co + u 28)), let1 F3 "ja1" (ld3 contact (co + u 31)), let1 F3 "ja2" (ld3 contact (co + u 34))
-    , let1 F3 "dla" (ld3 body (v "oa"))
-    , let1 F3 "daa" (ld3 body (v "oa" + u 20))
-    , set (v "cv") (call "float3"
+    , let1 F3 "dla" (ld3 body (v "offset_a"))
+    , let1 F3 "daa" (ld3 body (v "offset_a" + u 20))
+    , set (v "constraint_value") (call "float3"
         [ row (v "cn") "ja0" "jb0" (mem (v "c0") "x")
         , row (v "ct1") "ja1" "jb1" (mem (v "c0") "y")
         , row (v "ct2") "ja2" "jb2" (mem (v "c0") "z") ]) ])
@@ -165,24 +165,24 @@ def basis (floor : Bool) (co : E) : List SlangStmt :=
 
 /-- The record's ends and Jacobian rows, which the force and the primal stamp share. -/
 def evaluateHead (floor : Bool) : List SlangStmt :=
-  let co := v "co"
-  [ let1 U "oa" (if floor then v "nb" * u 32 else call "int" [contact co] * u 32)
-  , let1 U "ob" (call "int" [contact (co + u 1)] * u 32) ]
-  ++ basis floor co ++ [ let1 F3 "cv" (f 0.0) ]
+  let co := v "contact_offset"
+  [ let1 U "offset_a" (if floor then v "body_count" * u 32 else call "int" [contact co] * u 32)
+  , let1 U "offset_b" (call "int" [contact (co + u 1)] * u 32) ]
+  ++ basis floor co ++ [ let1 F3 "constraint_value" (f 0.0) ]
 
 /-- The clamped force fr of the record at `co` from cv, with its friction scale and bound. -/
 def evaluateForce : List SlangStmt :=
-  let co := v "co"
-  [ let1 F3 "pen" (ld3 contact (co + u 20))
+  let co := v "contact_offset"
+  [ let1 F3 "penalty" (ld3 contact (co + u 20))
   , let1 F3 "l" (ld3 contact (co + u 23))
-  , let1 F "fn" (call "min" [mem (v "pen") "x" * mem (v "cv") "x" + mem (v "l") "x", f 0.0])
-  , let1 F "f1" (mem (v "pen") "y" * mem (v "cv") "y" + mem (v "l") "y")
-  , let1 F "f2" (mem (v "pen") "z" * mem (v "cv") "z" + mem (v "l") "z")
-  , let1 F "bound" (call "abs" [v "fn"] * contact (co + u 27))
-  , let1 F "scale" (call "sqrt" [v "f1" * v "f1" + v "f2" * v "f2"])
+  , let1 F "normal_force" (call "min" [mem (v "penalty") "x" * mem (v "constraint_value") "x" + mem (v "l") "x", f 0.0])
+  , let1 F "friction_1" (mem (v "penalty") "y" * mem (v "constraint_value") "y" + mem (v "l") "y")
+  , let1 F "friction_2" (mem (v "penalty") "z" * mem (v "constraint_value") "z" + mem (v "l") "z")
+  , let1 F "bound" (call "abs" [v "normal_force"] * contact (co + u 27))
+  , let1 F "scale" (call "sqrt" [v "friction_1" * v "friction_1" + v "friction_2" * v "friction_2"])
   , .ifThen (andE (gt (v "scale") (v "bound")) (gt (v "scale") (f 0.0)))
-      [ set (v "f1") (v "f1" * (v "bound" / v "scale")), set (v "f2") (v "f2" * (v "bound" / v "scale")) ] []
-  , let1 F3 "fr" (call "float3" [v "fn", v "f1", v "f2"]) ]
+      [ set (v "friction_1") (v "friction_1" * (v "bound" / v "scale")), set (v "friction_2") (v "friction_2" * (v "bound" / v "scale")) ] []
+  , let1 F3 "force" (call "float3" [v "normal_force", v "friction_1", v "friction_2"]) ]
 
 /-- One contact's constraint value cv and clamped force fr, with its friction scale and bound. -/
 def evaluate (floor : Bool) : List SlangStmt := evaluateHead floor ++ evaluateCv floor ++ evaluateForce
@@ -205,8 +205,8 @@ def stamp (jl ja k fr : E) : List SlangStmt :=
   , acc "c00" (comp ja 0 * comp jl 0), acc "c01" (comp ja 0 * comp jl 1), acc "c02" (comp ja 0 * comp jl 2)
   , acc "c10" (comp ja 1 * comp jl 0), acc "c11" (comp ja 1 * comp jl 1), acc "c12" (comp ja 1 * comp jl 2)
   , acc "c20" (comp ja 2 * comp jl 0), acc "c21" (comp ja 2 * comp jl 1), acc "c22" (comp ja 2 * comp jl 2)
-  , set (v "bl") (call "fma" [jl, call "float3" [fr, fr, fr], v "bl"])
-  , set (v "ba") (call "fma" [ja, call "float3" [fr, fr, fr], v "ba"]) ]
+  , set (v "rhs_linear") (call "fma" [jl, call "float3" [fr, fr, fr], v "rhs_linear"])
+  , set (v "rhs_angular") (call "fma" [ja, call "float3" [fr, fr, fr], v "rhs_angular"]) ]
 
 /-- The demo's LDL^T solve of the 6x6 system for -(bl, ba), into xl and xa. -/
 def solve : List SlangStmt :=
@@ -232,12 +232,12 @@ def solve : List SlangStmt :=
       - v "L54" * v "L64" * v "D4") / v "D5")
   , s "D6" (A "a22" - (v "L61" * v "L61" * v "D1" + v "L62" * v "L62" * v "D2" + v "L63" * v "L63" * v "D3"
       + v "L64" * v "L64" * v "D4" + v "L65" * v "L65" * v "D5"))
-  , s "y1" (-(mem (v "bl") "x"))
-  , s "y2" (-(mem (v "bl") "y") - v "L21" * v "y1")
-  , s "y3" (-(mem (v "bl") "z") - v "L31" * v "y1" - v "L32" * v "y2")
-  , s "y4" (-(mem (v "ba") "x") - v "L41" * v "y1" - v "L42" * v "y2" - v "L43" * v "y3")
-  , s "y5" (-(mem (v "ba") "y") - v "L51" * v "y1" - v "L52" * v "y2" - v "L53" * v "y3" - v "L54" * v "y4")
-  , s "y6" (-(mem (v "ba") "z") - v "L61" * v "y1" - v "L62" * v "y2" - v "L63" * v "y3" - v "L64" * v "y4"
+  , s "y1" (-(mem (v "rhs_linear") "x"))
+  , s "y2" (-(mem (v "rhs_linear") "y") - v "L21" * v "y1")
+  , s "y3" (-(mem (v "rhs_linear") "z") - v "L31" * v "y1" - v "L32" * v "y2")
+  , s "y4" (-(mem (v "rhs_angular") "x") - v "L41" * v "y1" - v "L42" * v "y2" - v "L43" * v "y3")
+  , s "y5" (-(mem (v "rhs_angular") "y") - v "L51" * v "y1" - v "L52" * v "y2" - v "L53" * v "y3" - v "L54" * v "y4")
+  , s "y6" (-(mem (v "rhs_angular") "z") - v "L61" * v "y1" - v "L62" * v "y2" - v "L63" * v "y3" - v "L64" * v "y4"
       - v "L65" * v "y5")
   , s "xa2" (v "y6" / v "D6")
   , s "xa1" (v "y5" / v "D5" - v "L65" * v "xa2")
@@ -276,7 +276,7 @@ def stampEntries (floor : Bool) (names : List String) (grad : Option String) : L
     set (v n) ((List.range 3).foldl term (v n))
   let gradStmts : List SlangStmt := match grad with
     | some g =>
-      if floor && g == "bl" then
+      if floor && g == "rhs_linear" then
         -- Per component, the force of each row whose unit axis it is, with that axis's sign.
         let compSum (k : Nat) : E := (List.range 3).foldl (fun acc r =>
           match floorBasis r k with
@@ -287,7 +287,7 @@ def stampEntries (floor : Bool) (names : List String) (grad : Option String) : L
           if floorBasis r k != 0 then acc else call "fma" [comp (jac true r) k, comp (v "ff") r, acc]) (comp (v g) k)
         [set (v g) (call "float3" [compSum 0, compSum 1, compSum 2])]
       else [set (v g) ((List.range 3).foldl (fun acc r =>
-        call "fma" [jac (g == "ba") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]
+        call "fma" [jac (g == "rhs_angular") r, call "float3" [comp (v "ff") r, comp (v "ff") r, comp (v "ff") r], acc]) (v g))]
     | none => []
   let needL := names.any (fun n => n.startsWith "l")
   let needA := names.any (fun n => n.startsWith "a" || n.startsWith "c")
@@ -303,15 +303,15 @@ def stampPass (floor : Bool) (lo hi : E) (names : List String) (grad : Option St
   let jac (ang : Bool) (r : Nat) : E := if ang then v s!"g{r}" else v (rowsL.getD r "cn")
   let needAng := names.any (fun n => n.startsWith "a" || n.startsWith "c")
   let loads : List SlangStmt :=
-    [ let1 U "co" (call "int" [.index (v "list") (v "k")] * u 46)
+    [ let1 U "contact_offset" (call "int" [.index (v "list") (v "k")] * u 46)
     , let1 F3 "kk" (ld3 scratch (v "k" * u 6))
     , let1 F3 "ff" (ld3 scratch (v "k" * u 6 + u 3)) ]
     ++ (if needAng then
-         [ let1 U "jo" (if floor then u 37 else sel (eq (call "int" [contact (v "co")]) (v "i")) (u 28) (u 37))
-         , let1 F3 "g0" (ld3 contact (v "co" + v "jo")), let1 F3 "g1" (ld3 contact (v "co" + v "jo" + u 3))
-         , let1 F3 "g2" (ld3 contact (v "co" + v "jo" + u 6)) ] else [])
-    ++ (if names.any (fun n => n.startsWith "l" || n.startsWith "c") || grad == some "bl" then
-         basis floor (v "co") else [])
+         [ let1 U "jo" (if floor then u 37 else sel (eq (call "int" [contact (v "contact_offset")]) (v "i")) (u 28) (u 37))
+         , let1 F3 "g0" (ld3 contact (v "contact_offset" + v "jo")), let1 F3 "g1" (ld3 contact (v "contact_offset" + v "jo" + u 3))
+         , let1 F3 "g2" (ld3 contact (v "contact_offset" + v "jo" + u 6)) ] else [])
+    ++ (if names.any (fun n => n.startsWith "l" || n.startsWith "c") || grad == some "rhs_linear" then
+         basis floor (v "contact_offset") else [])
   forI "k" lo hi (loads ++ stampEntries floor names grad)
 
 def pass2Entries : List String :=
@@ -325,22 +325,22 @@ def cheb (i : E) : E := .index (v "cheb") i
 def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
   forI "k" lo hi (
     [ let1 U "ci" (call "int" [.index (v "list") (v "k")])
-    , let1 U "co" (v "ci" * u 46) ] ++ evaluateHead floor ++
-    [ let1 Bool' "isA" (if floor then .var "false" else eq (call "int" [contact (v "co")]) (v "i"))
+    , let1 U "contact_offset" (v "ci" * u 46) ] ++ evaluateHead floor ++
+    [ let1 Bool' "isA" (if floor then .var "false" else eq (call "int" [contact (v "contact_offset")]) (v "i"))
     , let1 F "sg" (sel (v "isA") (f 1.0) (f (-1.0)))
     -- Past the first sweep, cv is the dual's own when neither end moved since: the other end is static or not
     -- yet updated in this sweep (the same operations on the same values, so exact).
-    , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
+    , let1 U "other" (sel (v "isA") (call "int" [contact (v "contact_offset" + u 1)]) (call "int" [contact (v "contact_offset")]))
     -- Bodies sweep colour by colour (block colours; all 0 = the plain index order), so the other end is not yet
     -- updated when its colour is later, or it shares the colour (then its block) and a later index.
     -- A backward sweep (symmetric Gauss-Seidel) follows a forward one, so every cached value is stale there.
     , .ifThen (andE (andE (gt (v "it") (u 0)) (eq (v "backward") (u 0))) (if floor then .var "true" else
         orE (gt (colourOf (v "other")) (colourOf (v "i")))
           (andE (eq (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i")))))
-        [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
-    ++ st3 scratch (v "k" * u 6) (v "pen") ++ st3 scratch (v "k" * u 6 + u 3) (v "fr" * v "sg")
-    ++ [let1 F3 "kk" (v "pen"), let1 F3 "ff" (v "fr" * v "sg")]
-    ++ stampEntries floor ["l00", "l10", "l11", "l20", "l21", "l22"] (some "bl"))
+        [set (v "constraint_value") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
+    ++ st3 scratch (v "k" * u 6) (v "penalty") ++ st3 scratch (v "k" * u 6 + u 3) (v "force" * v "sg")
+    ++ [let1 F3 "kk" (v "penalty"), let1 F3 "ff" (v "force" * v "sg")]
+    ++ stampEntries floor ["l00", "l10", "l11", "l20", "l21", "l22"] (some "rhs_linear"))
 where Bool' : SlangType := .scalar .bool
 
 /-- The primal update of body i (Eqs. 4-6). -/
@@ -348,79 +348,79 @@ def primal : List SlangStmt :=
   let o := v "o"
   let diag (n : String) : Bool := n == "l00" || n == "l11" || n == "l22" || n == "a00" || n == "a11" || n == "a22"
   [ let1 U "o" (v "i" * u 32)
-  , let1 F3 "dl" (ld3 body o)
+  , let1 F3 "position_delta" (ld3 body o)
   , let1 F4 "q" (ld4 body (o + u 3))
-  , let1 F "ml" (body (o + u 18))
-  , let1 F "ma" (body (o + u 19)) ]
-  ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "ml" else "ma") else f 0.0))
-  ++ [ let1 F3 "bl" ((v "dl" - ld3 body (o + u 11)) * v "ml")
-     , let1 U "k0" (call "int" [.index (v "offsets") (v "i")])
-     , let1 U "k1" (call "int" [.index (v "offsets") (v "i" + u 1)])
-     , let1 F3 "ba" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "ma")
+  , let1 F "mass_over_dt2" (body (o + u 18))
+  , let1 F "moment_over_dt2" (body (o + u 19)) ]
+  ++ entries.map (fun n => let1 F n (if diag n then v (if n.startsWith "l" then "mass_over_dt2" else "moment_over_dt2") else f 0.0))
+  ++ [ let1 F3 "rhs_linear" ((v "position_delta" - ld3 body (o + u 11)) * v "mass_over_dt2")
+     , let1 U "list_start" (call "int" [.index (v "offsets") (v "i")])
+     , let1 U "list_end" (call "int" [.index (v "offsets") (v "i" + u 1)])
+     , let1 F3 "rhs_angular" (call "quatDiff" [v "q", ld4 body (o + u 14)] * v "moment_over_dt2")
      -- The body's floor contacts end its list (the floor pass's records come last): from kf on.
-     , let1 U "kfl" (v "k1")
-     , .whileLoop (andE (gt (v "kfl") (v "k0")) (ge (call "int" [.index (v "list") (v "kfl" - u 1)]) (v "nf0")))
-         [set (v "kfl") (v "kfl" - u 1)]
+     , let1 U "floor_boundary" (v "list_end")
+     , .whileLoop (andE (gt (v "floor_boundary") (v "list_start")) (ge (call "int" [.index (v "list") (v "floor_boundary" - u 1)]) (v "first_floor_contact")))
+         [set (v "floor_boundary") (v "floor_boundary" - u 1)]
      -- Pass 1: each contact's force; its stiffness and signed force go to the scratch `kf` (one slot per list entry).
-     , pass1 false (v "k0") (v "kfl"), pass1 true (v "kfl") (v "k1")
+     , pass1 false (v "list_start") (v "floor_boundary"), pass1 true (v "floor_boundary") (v "list_end")
      -- Pass 1 also stamps the linear block; pass 2 the angular and coupling blocks, so neither holds all 27 sums
      -- (they spilled). Every sum takes the same fused operations in the same contact and row order as one pass;
      -- the side's sign rides on the force (exact: it cancels in the Hessian, and a sign flip commutes with the
      -- fused product). Four passes, one per block, reload too much; both gradients in pass 1 spill again.
-     , stampPass false (v "k0") (v "kfl") pass2Entries (some "ba")
-     , stampPass true (v "kfl") (v "k1") pass2Entries (some "ba")
+     , stampPass false (v "list_start") (v "floor_boundary") pass2Entries (some "rhs_angular")
+     , stampPass true (v "floor_boundary") (v "list_end") pass2Entries (some "rhs_angular")
      -- Dormant position weld (ball joint) to a parent body; weld[i*8] = parent (-1 = none), [+1..3] step-start
      -- residual, [+4..6] AL multiplier, [+7] penalty. Guarded, so a body with no weld is byte-identical.
-     , let1 U "wp" (call "int" [.index (v "weld") (v "i" * u 8)])
-     , .ifThen (ge (v "wp") (u 0))
-         ([ let1 F3 "wcv" (ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 1) + v "dl" - ld3 body (v "wp" * u 32))
-          , let1 F "wk" (.index (v "weld") (v "i" * u 8 + u 7))
-          , let1 F3 "wf" (v "wk" * v "wcv" + ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4))
-          , set (v "l00") (v "l00" + v "wk"), set (v "l11") (v "l11" + v "wk"), set (v "l22") (v "l22" + v "wk")
-          , set (v "bl") (v "bl" + v "wf") ]
-          ++ st3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4) (v "wf")
+     , let1 U "weld_parent" (call "int" [.index (v "weld") (v "i" * u 8)])
+     , .ifThen (ge (v "weld_parent") (u 0))
+         ([ let1 F3 "weld_constraint" (ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 1) + v "position_delta" - ld3 body (v "weld_parent" * u 32))
+          , let1 F "weld_stiffness" (.index (v "weld") (v "i" * u 8 + u 7))
+          , let1 F3 "weld_force" (v "weld_stiffness" * v "weld_constraint" + ld3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4))
+          , set (v "l00") (v "l00" + v "weld_stiffness"), set (v "l11") (v "l11" + v "weld_stiffness"), set (v "l22") (v "l22" + v "weld_stiffness")
+          , set (v "rhs_linear") (v "rhs_linear" + v "weld_force") ]
+          ++ st3 (fun k => .index (v "weld") k) (v "i" * u 8 + u 4) (v "weld_force")
           ++ [ set (.index (v "weld") (v "i" * u 8 + u 7))
-                 (call "min" [v "wk" + pv 1 * call "max" [call "abs" [mem (v "wcv") "x"],
-                    call "max" [call "abs" [mem (v "wcv") "y"], call "abs" [mem (v "wcv") "z"]]], pv 2]) ]) []
+                 (call "min" [v "weld_stiffness" + pv 1 * call "max" [call "abs" [mem (v "weld_constraint") "x"],
+                    call "max" [call "abs" [mem (v "weld_constraint") "y"], call "abs" [mem (v "weld_constraint") "z"]]], pv 2]) ]) []
      ] ++ solve ++
-     [ let1 F3 "xl" (call "float3" [v "xl0", v "xl1", v "xl2"])
-     , let1 F3 "xa" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
-     ++ st3 body o (v "dl" + v "xl")
-     ++ [let1 F4 "qn" (call "quatAdd" [v "q", v "xa"])]
-     ++ st4 body (o + u 3) (v "qn")
-     ++ [let1 F3 "dq" (call "quatDiff" [v "qn", ld4 body (o + u 7)])] ++ st3 body (o + u 20) (v "dq")
-     ++ [ .ifThen (orE (ge (dot (v "xl") (v "xl")) (pv 4))
-                       (ge (dot (v "xa") (v "xa") * pv 5 * pv 5) (pv 4)))
+     [ let1 F3 "solved_position" (call "float3" [v "xl0", v "xl1", v "xl2"])
+     , let1 F3 "solved_rotation" (call "float3" [v "xa0", v "xa1", v "xa2"]) ]
+     ++ st3 body o (v "position_delta" + v "solved_position")
+     ++ [let1 F4 "rotation_new" (call "quatAdd" [v "q", v "solved_rotation"])]
+     ++ st4 body (o + u 3) (v "rotation_new")
+     ++ [let1 F3 "rotation_delta" (call "quatDiff" [v "rotation_new", ld4 body (o + u 7)])] ++ st3 body (o + u 20) (v "rotation_delta")
+     ++ [ .ifThen (orE (ge (dot (v "solved_position") (v "solved_position")) (pv 4))
+                       (ge (dot (v "solved_rotation") (v "solved_rotation") * pv 5 * pv 5) (pv 4)))
             [set (v "moved") (u 1)] [] ]
 where Bool' : SlangType := .scalar .bool
 
 /-- The dual update of contact c (Eqs. 11, 16). -/
 def dual (floor : Bool) : List SlangStmt :=
-  let co := v "co"
-  [ let1 U "co" (v "c" * u 46) ] ++ evaluate floor
-  ++ st3 cache (v "c" * u 3) (v "cv")
-  ++ st3 contact (co + u 23) (v "fr")
-  ++ [ .ifThen (lt (mem (v "fr") "x") (f 0.0))
-        [set (contact (co + u 20)) (call "min" [contact (co + u 20) + pv 1 * call "abs" [mem (v "cv") "x"], pv 2])] []
+  let co := v "contact_offset"
+  [ let1 U "contact_offset" (v "c" * u 46) ] ++ evaluate floor
+  ++ st3 cache (v "c" * u 3) (v "constraint_value")
+  ++ st3 contact (co + u 23) (v "force")
+  ++ [ .ifThen (lt (mem (v "force") "x") (f 0.0))
+        [set (contact (co + u 20)) (call "min" [contact (co + u 20) + pv 1 * call "abs" [mem (v "constraint_value") "x"], pv 2])] []
      , .ifThen (le (v "scale") (v "bound"))
-        [ set (contact (co + u 21)) (call "min" [contact (co + u 21) + pv 1 * call "abs" [mem (v "cv") "y"], pv 2])
-        , set (contact (co + u 22)) (call "min" [contact (co + u 22) + pv 1 * call "abs" [mem (v "cv") "z"], pv 2])
-        , set (contact (co + u 26)) (sel (lt (call "sqrt" [mem (v "cv") "y" * mem (v "cv") "y"
-            + mem (v "cv") "z" * mem (v "cv") "z"]) (pv 3)) (f 1.0) (f 0.0)) ] [] ]
+        [ set (contact (co + u 21)) (call "min" [contact (co + u 21) + pv 1 * call "abs" [mem (v "constraint_value") "y"], pv 2])
+        , set (contact (co + u 22)) (call "min" [contact (co + u 22) + pv 1 * call "abs" [mem (v "constraint_value") "z"], pv 2])
+        , set (contact (co + u 26)) (sel (lt (call "sqrt" [mem (v "constraint_value") "y" * mem (v "constraint_value") "y"
+            + mem (v "constraint_value") "z" * mem (v "constraint_value") "z"]) (pv 3)) (f 1.0) (f 0.0)) ] [] ]
 
 /-- The body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2) by counting sort, in contact order. -/
 def csr : List SlangStmt :=
   let off (i : E) : E := .index (v "offsets") i
   let cur (i : E) : E := .index (v "cursor") i
-  let bodies := v "nb"
+  let bodies := v "body_count"
   let ends (c : E) : List SlangStmt :=
     [ let1 U "ca" (call "int" [contact (c * u 46)]), let1 U "cb" (call "int" [contact (c * u 46 + u 1)]) ]
   [ forI "i" (u 0) (bodies + u 2) [set (off (v "i")) (u 0)]
-  , forI "c" (u 0) (v "nc") (ends (v "c") ++
+  , forI "c" (u 0) (v "contact_count") (ends (v "c") ++
       [ set (off (v "ca" + u 1)) (off (v "ca" + u 1) + u 1), set (off (v "cb" + u 1)) (off (v "cb" + u 1) + u 1) ])
   , forI "i" (u 0) (bodies + u 1) [set (off (v "i" + u 1)) (off (v "i" + u 1) + off (v "i"))]
   , forI "i" (u 0) (bodies + u 2) [set (cur (v "i")) (off (v "i"))]
-  , forI "c" (u 0) (v "nc") (ends (v "c") ++
+  , forI "c" (u 0) (v "contact_count") (ends (v "c") ++
       [ set (.index (v "list") (cur (v "ca"))) (v "c"), set (cur (v "ca")) (cur (v "ca") + u 1)
       , set (.index (v "list") (cur (v "cb"))) (v "c"), set (cur (v "cb")) (cur (v "cb") + u 1) ]) ]
 
@@ -432,19 +432,19 @@ def beginStep : List SlangStmt :=
   let dt := pv 6
   [ let1 U "o" (v "i" * u 32)
   , let1 F4 "q" (ld4 body (o + u 3))
-  , let1 F3 "vl" (ld3 body (o + u 24))
-  , let1 F3 "va" (ld3 body (o + u 27))
-  , let1 F "accel" ((mem (v "vl") "y" - body (o + u 30)) / dt)
+  , let1 F3 "linear_velocity" (ld3 body (o + u 24))
+  , let1 F3 "angular_velocity" (ld3 body (o + u 27))
+  , let1 F "accel" ((mem (v "linear_velocity") "y" - body (o + u 30)) / dt)
   , let1 F "weight" (call "max" [f 0.0, call "min" [f 1.0, -(v "accel") / call "abs" [pv 7]]])
   , set (v "weight") (sel (eq (v "weight") (v "weight")) (v "weight") (f 0.0))
-  , let1 F3 "gv" (call "float3" [f 0.0, pv 7, f 0.0]) ]
+  , let1 F3 "gravity_vector" (call "float3" [f 0.0, pv 7, f 0.0]) ]
   ++ st4 body (o + u 7) (v "q")
   ++ [ .ifThen (eq (body (o + u 31)) (f 0.0))
-        (st3 body (o + u 11) (v "vl" * dt + v "gv" * (dt * dt))
-          ++ [let1 F4 "qi" (call "quatAdd" [v "q", v "va" * dt])]
-          ++ st4 body (o + u 14) (v "qi")
-          ++ st3 body o (v "vl" * dt + v "gv" * (v "weight" * dt * dt))
-          ++ st4 body (o + u 3) (v "qi"))
+        (st3 body (o + u 11) (v "linear_velocity" * dt + v "gravity_vector" * (dt * dt))
+          ++ [let1 F4 "rotation_predicted" (call "quatAdd" [v "q", v "angular_velocity" * dt])]
+          ++ st4 body (o + u 14) (v "rotation_predicted")
+          ++ st3 body o (v "linear_velocity" * dt + v "gravity_vector" * (v "weight" * dt * dt))
+          ++ st4 body (o + u 3) (v "rotation_predicted"))
         (st3 body o (ld3 body (o + u 11)) ++ st4 body (o + u 3) (ld4 body (o + u 14))) ]
 
 /-- Velocities of body i from its pose change (BDF1). -/
@@ -463,28 +463,28 @@ def mainFn : SlangFunctionDecl :=
   { attrs := [.shaderCompute, .numthreads 1 1 1], name := "main"
     params := [{ name := "tid", type := .vec .uint 3, semantic := .svDispatchThreadId }]
     body :=
-      (let1 U "nb" (call "int" [.index (v "sizes") (u 0)])
-        :: let1 U "nc" (call "int" [.index (v "sizes") (u 1)])
-        :: let1 U "ni" (call "int" [.index (v "sizes") (u 2)])
+      (let1 U "body_count" (call "int" [.index (v "sizes") (u 0)])
+        :: let1 U "contact_count" (call "int" [.index (v "sizes") (u 1)])
+        :: let1 U "iteration_count" (call "int" [.index (v "sizes") (u 2)])
         :: let1 U "phase" (call "int" [.index (v "sizes") (u 4)])
         :: let1 U "lo" (call "int" [.index (v "sizes") (u 5)])
         :: let1 U "hi" (call "int" [.index (v "sizes") (u 6)])
         :: ([0, 1, 2, 3, 4, 5, 6, 7]).map (fun k => let1 F s!"p{k}" (param k))) ++
       [ .ifThen (orE (eq (v "phase") (u 0)) (eq (v "phase") (u 4))) csr [] ] ++
       -- The first floor contact (the floor pass's records come last), from the floor body's own list.
-      [ let1 U "nf0" (sel (lt (call "int" [.index (v "offsets") (v "nb")]) (call "int" [.index (v "offsets") (v "nb" + u 1)]))
-          (call "int" [.index (v "list") (call "int" [.index (v "offsets") (v "nb")])]) (v "nc"))
+      [ let1 U "first_floor_contact" (sel (lt (call "int" [.index (v "offsets") (v "body_count")]) (call "int" [.index (v "offsets") (v "body_count" + u 1)]))
+          (call "int" [.index (v "list") (call "int" [.index (v "offsets") (v "body_count")])]) (v "contact_count"))
       , .ifThen (eq (v "phase") (u 4))
-          [ forI "i" (u 0) (v "nb") beginStep
-          , forI "i" (u 0) (v "nb" + u 1)
-              (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
-                :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
+          [ forI "i" (u 0) (v "body_count") beginStep
+          , forI "i" (u 0) (v "body_count" + u 1)
+              (let1 F3 "rotation_delta_start" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
+                :: st3 body (v "i" * u 32 + u 20) (v "rotation_delta_start")) ] []
       -- Phase 5: the step start of bodies lo..hi (the range ending at nb also takes the floor's d0).
       , .ifThen (eq (v "phase") (u 5))
           [ forI "i" (v "lo") (v "hi") beginStep
-          , forI "i" (v "lo") (v "hi" + sel (eq (v "hi") (v "nb")) (u 1) (u 0))
-              (let1 F3 "d0" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
-                :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
+          , forI "i" (v "lo") (v "hi" + sel (eq (v "hi") (v "body_count")) (u 1) (u 0))
+              (let1 F3 "rotation_delta_start" (call "quatDiff" [ld4 body (v "i" * u 32 + u 3), ld4 body (v "i" * u 32 + u 7)])
+                :: st3 body (v "i" * u 32 + u 20) (v "rotation_delta_start")) ] []
       , .ifThen (eq (v "phase") (u 1))
           [ let1 U "it" (call "int" [.index (v "sizes") (u 7)])
           , let1 U "backward" (u 0)
@@ -492,8 +492,8 @@ def mainFn : SlangFunctionDecl :=
           , forI "i" (v "lo") (v "hi") primal
           , .ifThen (eq (v "moved") (u 1)) [set (.index (v "sizes") (u 8)) (u 1)] [] ] []
       , .ifThen (eq (v "phase") (u 2))
-          [ forI "c" (v "lo") (call "min" [v "hi", v "nf0"]) (dual false)
-          , forI "c" (call "max" [v "lo", v "nf0"]) (v "hi") (dual true) ] []
+          [ forI "c" (v "lo") (call "min" [v "hi", v "first_floor_contact"]) (dual false)
+          , forI "c" (call "max" [v "lo", v "first_floor_contact"]) (v "hi") (dual true) ] []
       , .ifThen (eq (v "phase") (u 3)) [ forI "i" (v "lo") (v "hi") endStep ] []
       -- Spike knob: params[8] = rho > 0 adds Chebyshev acceleration (Wang 2015, as VBD) to the
       -- linear positions after each sweep: x = omega (x_hat - x_prev) + x_prev.
@@ -503,30 +503,30 @@ def mainFn : SlangFunctionDecl :=
           , let1 F "rho" (param 8)
           , let1 U "backward" (u 0)
           , let1 F "omega" (f 1.0)
-          , forI "i" (u 0) (v "nb") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u 32))
+          , forI "i" (u 0) (v "body_count") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u 32))
               ++ st3 cheb (v "i" * u 6 + u 3) (ld3 body (v "i" * u 32)))
-          , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
+          , .whileLoop (andE (lt (v "it") (v "iteration_count")) (eq (v "moved") (u 1)))
               [ set (v "moved") (u 0)
-              , forI "i" (u 0) (v "nb") primal
+              , forI "i" (u 0) (v "body_count") primal
               -- Spike knob sizes[9] = 1: symmetric Gauss-Seidel, a backward sweep after the forward one.
               , .ifThen (eq (call "int" [.index (v "sizes") (u 9)]) (u 1))
                   [ set (v "backward") (u 1)
-                  , forI "r" (u 0) (v "nb") (let1 U "i" (v "nb" - u 1 - v "r") :: primal)
+                  , forI "r" (u 0) (v "body_count") (let1 U "i" (v "body_count" - u 1 - v "r") :: primal)
                   , set (v "backward") (u 0) ] []
               , .ifThen (gt (v "rho") (f 0.0))
                   [ set (v "omega") (sel (eq (v "it") (u 0)) (f 1.0)
                       (sel (eq (v "it") (u 1)) (f 2.0 / (f 2.0 - v "rho" * v "rho"))
                         (f 4.0 / (f 4.0 - v "rho" * v "rho" * v "omega"))))
-                  , forI "i" (u 0) (v "nb")
+                  , forI "i" (u 0) (v "body_count")
                       ([ let1 F3 "xh" (ld3 body (v "i" * u 32))
                        , let1 F3 "xp" (ld3 cheb (v "i" * u 6))
                        , let1 F3 "xn" (v "omega" * (v "xh" - v "xp") + v "xp") ]
                        ++ st3 body (v "i" * u 32) (v "xn")
                        ++ st3 cheb (v "i" * u 6) (ld3 cheb (v "i" * u 6 + u 3))
                        ++ st3 cheb (v "i" * u 6 + u 3) (v "xn")) ] []
-              , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
+              , forI "c" (u 0) (v "first_floor_contact") (dual false), forI "c" (v "first_floor_contact") (v "contact_count") (dual true)
               , set (v "it") (v "it" + u 1) ]
-          , forI "i" (u 0) (v "nb") endStep
+          , forI "i" (u 0) (v "body_count") endStep
           , set (.index (v "sizes") (u 3)) (call "uint" [v "it"]) ] [] ] }
 
 def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
