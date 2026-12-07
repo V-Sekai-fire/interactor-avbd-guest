@@ -92,12 +92,14 @@ def DT : Float := 0.015625
 
 -- AVBD (Giles et al. 2025, after savant117/avbd-demo3d): its defaults, with the collision margin scaled from
 -- the demo's 1 m boxes to these 0.2 m cubes.
-def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06: 3 holds every level 8/8, 2 loses four
+-- No-interpenetration gate 2026-12-07 (spike/preserve): at (3, 3e5) a resting cube sank 1.4 mm, the 8-tower 8.4 mm, a
+-- 7 m/s throw 21 mm; (10, 3e6) keeps all under 0.6 mm and every frontier level 8/8, the 125 block at 0.72 ms.
+def ITERATIONS : Nat := 10
 -- MuJoCo oracle 2026-12-07: 0.99 left about 1 mm of sag per contact layer; 0.9 passes every level 8/8.
 def ALPHA : Float := 0.9 -- stabilisation: share of the step-start error kept
 -- Penalty ramp and floor; frontier harness 2026-12-06: (1e5, 1) passed the person-on-a-chair 5/8, (3e5, 1e3) passes
 -- every level 8/8 and 16/16 held-out chair seeds; 1e4 lost the 8-tower, 1e6 the chair.
-def BETA : Float := 300000.0
+def BETA : Float := 3000000.0
 def GAMMA : Float := 0.999 -- warm-start decay
 def PENALTY_MIN : Float := 1000.0
 def PENALTY_MAX : Float := 10000000000.0
