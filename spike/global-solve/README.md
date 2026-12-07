@@ -34,3 +34,18 @@ How it fails:
 - Indeterminate stacks need search per brick, and the chosen force split is the value order's, not physical.
 - Not encodable linearly: rotation (products of unknowns) and the friction cone. Turbo's `*` of two interval variables
   propagates but loosely, so a 3-D cube step would be a nonlinear CP with search, far past these numbers.
+
+## C. int64 Turbo (owner: "int64 turbo?" "yes")
+`turbo_int64.py` rewrites the emitted search and its driver to int64 (`int` -> `int64_t`, sentinels +-(2^63-1)); built
+with the frontier checkout's Slang 2026.20 and g++ -O2. Gate: on the int32 inputs (tower 124, pyramids 36 and 136) the
+int64 build gives the same nodes, fails and store; only the printed infinity sentinel differs.
+Absolute coordinates (`tower64.py`, `pyramid64.py`, `OFF` = 1.5e17 um, 1 AU from the origin):
+
+| scene | position bound | result | time |
+|---|---|---|---|
+| tower 124 | +-(2^63 - 2) | bot at the root (the adds still wrap next to the sentinel) | 6 ms |
+| tower 124 | +-1e18 | exact, 1 node, positions 1.5e17 + i S | 11.6 ms |
+| pyramid 136 | +-1e18 | exact, 137 nodes | 191 ms (int32: 173 ms) |
+
+int64 fixes the coordinate range (absolute um at solar-system scale, if variables stay a few bits inside the
+sentinel), and only that: the pyramid is 10% slower and still ~95x the 2 ms tick; rotation and friction stay nonlinear.
