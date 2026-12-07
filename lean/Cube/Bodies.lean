@@ -19,7 +19,7 @@ See spike/avbd-bodies/README.md.
 import Cube.Engine
 open Cube
 
-@[inline] def apos (s : FloatArray) (i : Nat) : V3 := rd3 s (i * BS + CELL) + rd3 s i
+@[inline] def apos (s : FloatArray) (i : Nat) : V3 := rd3 s (i * BS + CELL) + rd3 s (i * BS)
 @[inline] def weldErrB (s offset : FloatArray) (p i : Nat) : V3 :=
   ⟨cellDelta s p i 0 - offset.get! (i*3), cellDelta s p i 1 - offset.get! (i*3+1), cellDelta s p i 2 - offset.get! (i*3+2)⟩
 
@@ -149,7 +149,17 @@ def residual (sc : Scene) (w : World) : Float × Bool := Id.run do
     let v := rd3 w.s (i*BS+7)
     if (v.dot v).sqrt > 0.02 then rest := false
     if sc.parent[i]! ≥ 0 then
-      let e := weldErrB w.s sc.offset sc.parent[i]!.toNat i
+      let p := sc.parent[i]!.toNat
+      -- a frame parent (index ≥ count+1) is stripped from w.s; read its pose from framePoses.
+      let parentAbs : V3 :=
+        if p ≥ count + 1 then
+          let j := p - (count + 1)
+          ⟨sc.framePoses.get! (j*10) + sc.framePoses.get! (j*10+3),
+           sc.framePoses.get! (j*10+1) + sc.framePoses.get! (j*10+4),
+           sc.framePoses.get! (j*10+2) + sc.framePoses.get! (j*10+5)⟩
+        else apos w.s p
+      let off : V3 := ⟨sc.offset.get! (i*3), sc.offset.get! (i*3+1), sc.offset.get! (i*3+2)⟩
+      let e := apos w.s i - (parentAbs + off)
       r := max r (e.dot e).sqrt
     -- a free body touching the floor: penetration below rest height
     if sc.parent[i]! < 0 then
@@ -162,16 +172,21 @@ def residual (sc : Scene) (w : World) : Float × Bool := Id.run do
   return (r, rest)
 
 /-- Run the scene to rest and gate it: pass iff at rest and worst residual ≤ `tol` metres. -/
-def runGate (sc : Scene) (ticks : Nat) (tol : Float) : IO (Bool × Float × Bool) := do
+def runGate' (sc : Scene) (ticks : Nat) (tol : Float) (broken : Bool) : IO (Bool × Float × Bool) := do
   let mut w := sc.w
   let n := w.count
+  -- a broken control solves with NO constraints, then is measured against the intended ones (must go red).
+  let solveParent := if broken then (Array.replicate n (-1 : Int)) else sc.parent
+  let solveSprings := if broken then (#[] : Array (Nat × Nat × Float)) else sc.springs
   let mut wl := FloatArray.mk (Array.replicate (n*6) 0.0); let mut wk := FloatArray.mk (Array.replicate n WELD_K0)
-  let mut sLam := FloatArray.mk (Array.replicate sc.springs.size 0.0); let mut sK := FloatArray.mk (Array.replicate sc.springs.size SPRING_K0)
+  let mut sLam := FloatArray.mk (Array.replicate solveSprings.size 0.0); let mut sK := FloatArray.mk (Array.replicate solveSprings.size SPRING_K0)
   for _ in [0:ticks] do
-    let (w', a,b,c,d) := stepAll w sc.nFrames sc.framePoses sc.parent sc.offset sc.springs wl wk sLam sK
+    let (w', a,b,c,d) := stepAll w sc.nFrames sc.framePoses solveParent sc.offset solveSprings wl wk sLam sK
     w := w'; wl := a; wk := b; sLam := c; sK := d
   let (r, rest) := residual sc w
   return (rest && r ≤ tol && !r.isNaN, r, rest)
+
+def runGate (sc : Scene) (ticks : Nat) (tol : Float) : IO (Bool × Float × Bool) := runGate' sc ticks tol false
 
 /-! ### Scenes -/
 
@@ -221,9 +236,9 @@ def main : IO Unit := do
   let rigid ← runGate sceneRigid 160 tol
   let skel  ← runGate (sceneSkeleton 5 0.4 1.0) 400 tol
   let soft  ← runGate (sceneSoft 4 0.3 true) 400 tol
-  let cSkel ← runGate (sceneSkeleton 5 0.4 (-1.0)) 400 tol
-  let cSoft ← runGate (sceneSoft 4 0.3 false) 400 tol
+  let cSkel ← runGate' (sceneSkeleton 5 0.4 1.0) 400 tol true   -- welds disabled, measured against intent
+  let cSoft ← runGate' (sceneSoft 4 0.3 true) 400 tol true       -- springs disabled, measured against intent
   IO.println ("{\"gate\":\"avbd-universal\",\"rule\":\"at rest and worst constraint residual <= 1mm\",\"cases\":["
     ++ row "rigid_cube" rigid ++ "," ++ row "skeleton_chain" skel ++ "," ++ row "soft_cloth" soft
     ++ "],\"planted_controls_must_fail\":["
-    ++ row "skeleton_weld_sign_flipped" cSkel ++ "," ++ row "soft_springs_removed" cSoft ++ "]}")
+    ++ row "skeleton_welds_disabled" cSkel ++ "," ++ row "soft_springs_disabled" cSoft ++ "]}")

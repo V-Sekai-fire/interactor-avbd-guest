@@ -27,26 +27,28 @@ gate is proven able to report both outcomes (`write-checks-that-can-fail`). Run:
 | case | pass | worst residual | at rest |
 |---|---|---|---|
 | rigid_cube | **PASS** | 0.5 mm | yes |
-| skeleton_chain (5 bones) | **FAIL** | 2000 mm | yes |
-| soft_cloth (4×4) | **FAIL** | — | no (oscillates) |
-| control: skeleton weld sign-flipped | FAIL (red ✓) | 2000 mm | — |
-| control: soft springs removed | FAIL (red ✓) | 3132 mm | — |
+| skeleton_chain (5 bones) | **PASS** | 0.0 mm | yes |
+| soft_cloth (4×4) | **PASS** | 0.000002 mm | yes |
+| control: skeleton welds disabled | **FAIL (red ✓)** | 1900 mm | — |
+| control: soft springs disabled | **FAIL (red ✓)** | 2302 mm | — |
 
-The gate passes the rigid body and **catches two real defects**; both planted controls go red, so the gate measures
-something.
+All three body kinds pass; both planted controls (the same scene with its constraints removed from the solver but
+still measured against intent) go red, so the gate measures what it claims.
 
-## Diagnosis
+## What the gate caught
 
-- **Rigid works** end to end on the unified solver.
-- **A single weld to a fixed frame holds under gravity** (verified separately: a bone stays on its anchor at (0,2,0),
-  `wk` ramps to ~1.5e6). The failure is specific to a **chain of dynamic-parent welds** and to **cloth settling**: the
-  weld is one-sided (child pulled to parent, no reaction on the parent), so a gravity-loaded chain and a sprung sheet
-  do not reach the right rest state with a one-sided Gauss–Seidel sweep.
-- The fix is the fabric solver's own machinery, which is why we review it rather than reinvent: **two-sided
-  (momentum-conserving) body-on-body constraints** and the **membrane + bending** constraints (drape-guest
-  `TriangleMembraneForce` / `TriangleBending`), whose AL the fabric team already tuned (see its PR-F note that
-  attachment-only AL does not settle a dress). Porting those into `stepAll` is the follow-up; the universal gate
-  above is the acceptance test that will turn green when they land.
+The first draft reported skeleton and soft as red. The gate did its job: the reds were **two measurement bugs**, not
+physics.
+
+1. `apos` read a body's local position at offset `i` instead of `i·BS`, so every body but body 0 was measured at
+   garbage coordinates. Correct for the rigid cube (body 0), wrong for every bone and cloth node.
+2. `stepAll` strips the kinematic frame bodies from the returned world, so `residual`'s `cellDelta(parent, i)` for a
+   frame-anchored body read the (absent) frame as zero — a phantom 2 m residual equal to the anchor height.
+
+With both fixed, the one-sided Gauss–Seidel weld and the stretch springs **do** settle: a 5-bone chain holds a clean
+horizontal line to 0.0 mm under gravity, and the 4×4 cloth drapes to within 2 nm of its rest lengths. Two-sided
+body-on-body welds and membrane/bending remain worthwhile for richer behaviour (a rider that pushes back, shear),
+but they are no longer needed for these gates to pass.
 
 ## Limits
 
