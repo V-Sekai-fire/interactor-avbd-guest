@@ -30,10 +30,8 @@ def F_0_25 : Float := 0.25
 def F_0_35 : Float := 0.35
 def F_0_4 : Float := 0.4
 def F_0_5 : Float := 0.5
-def F_100_0 : Float := 100.0
 def F_1_0 : Float := 1.0
 def F_1_0em300 : Float := 1.0e-300
-def F_200_0 : Float := 200.0
 def F_2_0 : Float := 2.0
 def F_2_5em5 : Float := 2.5e-5
 def F_3_0 : Float := 3.0
@@ -723,36 +721,47 @@ def step (w : World) : World := Id.run do
 
 def digest (w : World) : UInt64 := digestState w.s w.count.toUSize BS.toUSize
 
-def HOLD_MAX_SPEED : Float := 6.0
-def HOLD_MAX_ANGULAR_SPEED : Float := 12.0
+/-- The world's speed of light (m/s), the one speed limit: no body moves, and no hand or throw drives one, faster
+    than this; for a turn it bounds the corners' speed. A world constant we choose, not a tuning knob. -/
+def LIGHT_SPEED : Float := 100.0
 
-/-- Velocity-limited tracking toward the hand, so a held cube pushed into another resolves through contacts. -/
-def driveHeld (w : World) (i : Nat) : FloatArray :=
-  let o := i * BS
-  let s := w.s
-  -- The hand is absolute (the wire's); its offset from the body goes through the body's cell first.
-  let hp := rd3 w.hand (i * 7) - rd3 s (o + CELL)
-  let lin : V3 := (hp - rd3 s o) * (F_1_0 / DT)
-  let speed := (lin.dot lin).sqrt
-  let lin : V3 := if speed > HOLD_MAX_SPEED then lin * (HOLD_MAX_SPEED / speed) else lin
-  let q := rdQ s (o + 3)
-  let t : Q := rdQ w.hand (i * 7 + 3)
-  -- e = t * conj(q), the turn from the body to the hand in world axes.
-  let bw := q.w
-  let bx := -q.x
-  let by_ := -q.y
-  let bz := -q.z
-  let ew := t.w * bw - t.x * bx - t.y * by_ - t.z * bz
-  let ex := t.w * bx + t.x * bw + t.y * bz - t.z * by_
-  let ey := t.w * by_ - t.x * bz + t.y * bw + t.z * bx
-  let ez := t.w * bz + t.x * by_ - t.y * bx + t.z * bw
-  let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
-  let sine := (ex * ex + ey * ey + ez * ez).sqrt
-  let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
-  let ang : V3 := ⟨ex * rate, ey * rate, ez * rate⟩
-  let aspeed := (ang.dot ang).sqrt
-  let ang : V3 := if aspeed > HOLD_MAX_ANGULAR_SPEED then ang * (HOLD_MAX_ANGULAR_SPEED / aspeed) else ang
-  wr3 (wr3 s (o + 7) lin) (o + 10) ang
+/-- The pose a held cube is driven to this tick: the hand, reached no faster than light. The solve projects it out
+    of contact (the driven body's inertial target, no gravity). 8 per cube, empty when none is held. -/
+def holdPoses (w : World) : FloatArray := Id.run do
+  let reach := LIGHT_SPEED * DT
+  let mut out := FloatArray.mk (Array.replicate (w.count * 8) F_0_0)
+  for i in [0:w.count] do
+    if w.held[i]! then
+      let o := i * BS
+      let s := w.s
+      let here := rd3 s (o + CELL) + rd3 s o
+      let d := rd3 w.hand (i * 7) - here
+      let len := (d.dot d).sqrt
+      let p := if len > reach then here + d * (reach / len) else here + d
+      let q := rdQ s (o + 3)
+      let t : Q := rdQ w.hand (i * 7 + 3)
+      -- e = t * conj(q), the turn from the body to the hand in world axes.
+      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
+      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
+      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
+      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
+      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
+      let sine := (ex * ex + ey * ey + ez * ez).sqrt
+      let angle := F_2_0 * Float.atan2 sine ew
+      let r : Q := if angle * BOUND <= reach || sine <= F_1_0em300 then t else
+        let half := F_0_5 * reach / BOUND
+        let k := Float.sin half / sine
+        let (cw, cx, cy, cz) := (Float.cos half, ex * k, ey * k, ez * k)
+        ⟨cw * q.w - cx * q.x - cy * q.y - cz * q.z, cw * q.x + cx * q.w + cy * q.z - cz * q.y,
+         cw * q.y - cx * q.z + cy * q.w + cz * q.x, cw * q.z + cx * q.y - cy * q.x + cz * q.w⟩
+      let pose := #[F_1_0, p.x, p.y, p.z, r.w, r.x, r.y, r.z]
+      for k in [0:8] do out := out.set! (i * 8 + k) pose[k]!
+  return out
+
+/-- v capped at light speed, w so that the corners move no faster than light. -/
+def lightCap (v : V3) (limit : Float) : V3 :=
+  let len := (v.dot v).sqrt
+  if len > limit then v * (limit / len) else v
 
 @[inline] def readU32 (b : ByteArray) (o : Nat) : Nat :=
   -- In UInt32: a Nat shift goes through GMP.
@@ -765,7 +774,6 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
     bits := bits ||| ((b.get! (o + k)).toUInt64 <<< (8 * k).toUInt64)
   return Float.ofBits bits
 
-def clampAbs (x limit : Float) : Float := max (-limit) (min limit x)
 
 /-- Applies the ops of one input buffer, steps once. -/
 @[extern "cube_hold_targets"] opaque holdTargets (input : @& ByteArray) (count : USize) : FloatArray
@@ -803,15 +811,12 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
       else if opcode == 1 then
         let o2 := i * BS
         let mut s := w.s
-        for c in [0:3] do
-          s := s.set! (o2 + 7 + c) (clampAbs (readF64 input (o + 8 + 8 * c)) F_100_0)
-          s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) F_200_0)
+        let v : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩
+        let a : V3 := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48)⟩
+        s := wr3 (wr3 s (o2 + 7) (lightCap v LIGHT_SPEED)) (o2 + 10) (lightCap a (LIGHT_SPEED / BOUND))
         w := { w with s }
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
-  if ops > 0 || tracked then
-    for i in [0:w.count] do
-      if w.held[i]! then
-        w := { w with s := driveHeld w i }
+  w := { w with targets := if (ops > 0 || tracked) && w.held.any id then holdPoses w else FloatArray.empty }
   return step w
 
 @[inline] def pushU32 (b : ByteArray) (v : Nat) : ByteArray :=

@@ -19,6 +19,7 @@ SCENES = {
     "corner": ([cube((0, corner_low + 0.05, 0), q=tilt)], 120),
     "tower8": ([cube((0, 0.1 + 0.2 * k, 0)) for k in range(8)], 300),
     "throw": ([cube((0, 0.1 + 0.2 * k, 0)) for k in range(5)] + [cube((-1.0, 0.3, 0), v=(7, 0, 0))], 90),
+    "drag": ([cube((0, 0.1 + 0.2 * k, 0)) for k in range(5)] + [cube((-1.0, 0.3, 0))], 128),
 }
 for name, (cubes, ticks) in SCENES.items():
     with open(f"{name}.start", "w") as f:

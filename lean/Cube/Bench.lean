@@ -42,6 +42,7 @@ def main (args : List String) : IO Unit := do
       for j in [0:3] do st := st.set! (o + 27 + j) r[7 + j]!
       w := { w with s := st }
   let targetSpec ← IO.getEnv "AVBD_TARGET"
+  let dragSpec ← IO.getEnv "AVBD_DRAG"
   let tracePath ← IO.getEnv "AVBD_TRACE"
   let mut trace : Array String := #[]
   let start0 := w.s
@@ -67,6 +68,20 @@ def main (args : List String) : IO Unit := do
       let mut targets := FloatArray.mk (Array.replicate (w.count * 8) 0.0)
       targets := ((((targets.set! 0 1.0).set! 1 parts[0]!).set! 2 parts[1]!).set! 3 parts[2]!).set! 4 1.0
       w := { w with targets }
+    -- AVBD_DRAG="i,vx,vy,vz" (mm/s): a hand holds cube i from its start pose and moves at v (step 2's gate).
+    if let some spec := dragSpec then
+      let parts := (spec.splitOn ",").map (fun t => t.trim.toInt!)
+      let i := parts[0]!.toNat
+      let v : Cube.V3 := ⟨Float.ofInt parts[1]! / 1000.0, Float.ofInt parts[2]! / 1000.0, Float.ofInt parts[3]! / 1000.0⟩
+      let o := i * Cube.BS
+      let p := Cube.rd3 start0 (o + Cube.CELL) + Cube.rd3 start0 o + v * (Cube.DT * (t + 1).toFloat)
+      let q := Cube.rdQ start0 (o + 3)
+      let pose := #[p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+      let mut hand := w.hand
+      for k in [0:7] do hand := hand.set! (i * 7 + k) pose[k]!
+      w := { w with hand, held := (Array.replicate w.count false).set! i true,
+                    forced := (Array.replicate w.count false).set! i true }
+      w := { w with targets := Cube.holdPoses w }
     let t0 ← IO.monoNanosNow
     w := Cube.step w
     -- An effect on the result, so the compiler cannot move the pure step past the clock.
