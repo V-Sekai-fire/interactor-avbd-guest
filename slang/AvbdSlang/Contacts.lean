@@ -258,9 +258,17 @@ def floorPass : List SlangStmt :=
               let corner := call "float3" [axis (u (k % 2)), axis (u (k / 2 % 2)), axis (u (k / 4))]
               let1 F3 s!"o{k}" (call "rotate" [v "qc", corner]))
           -- Corner 7 - k is corner k negated, and so is its rotation, exactly (each step is linear, rounding is odd).
+          -- The four lowest corners, not the first four: a tumbling cube's sinking corner may come last in order.
           ++ (List.range 8).map (fun k =>
               let off : E := if k < 4 then v s!"o{k}" else -(v s!"o{7 - k}")
-              .ifThen (andE (lt (mem (v "fin") "w" + mem off "y") (v "dm")) (lt (v "added") (u 4)))
+              let1 F s!"h{k}" (mem off "y"))
+          ++ (List.range 8).map (fun k =>
+              let1 U s!"rank{k}" ((List.range 8).filter (· != k) |>.foldl (fun acc j =>
+                acc + sel (if j < k then le (v s!"h{j}") (v s!"h{k}") else lt (v s!"h{j}") (v s!"h{k}")) (u 1) (u 0)) (u 0)))
+          ++ (List.range 8).map (fun k =>
+              let off : E := if k < 4 then v s!"o{k}" else -(v s!"o{7 - k}")
+              .ifThen (andE (andE (lt (mem (v "fin") "w" + mem off "y") (v "dm")) (lt (v s!"rank{k}") (u 4)))
+                  (lt (v "added") (u 4)))
                   ([ let1 F3 "off" off
                    , let1 U "wq" (v "nreq" * u 16)
                    , set (req (v "wq")) (call "float" [v "ncubes"])
