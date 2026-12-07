@@ -32,7 +32,7 @@ template <typename T> struct Grow {
 	size_t size() const { return n; }
 	T &operator[](size_t i) { return ptr[i]; }
 };
-Grow<float> body, params, cvc, kf;
+Grow<float> body, params, cvc, kf, cheb;
 Grow<int32_t> offsets, list, sizes, cursor, colour;
 
 int environmentNumber(const char *name, int fallback) {
@@ -186,7 +186,15 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	lean_object *r = lean_is_exclusive(records) ? records : lean_copy_byte_array(records);
 	float *contact = reinterpret_cast<float *>(lean_sarray_cptr(r));
 	double *d = lean_float_array_cptr(s);
-	const double *p = lean_float_array_cptr(paramArray); // dt, alpha, beta, penalty max, stick, quantum, bound, gravity
+	const double *tickParams = lean_float_array_cptr(paramArray); // dt, alpha, beta, penalty max, stick, quantum, bound, gravity
+	// Spike: AVBD_SUBSTEPS=S runs S substeps of dt/S over the tick's one set of contacts (Macklin et al. 2019,
+	// "Small Steps"); between substeps each contact's step-start value C0 becomes the value its last dual saw.
+	static const int substeps = environmentNumber("AVBD_SUBSTEPS", 1) > 0 ? environmentNumber("AVBD_SUBSTEPS", 1) : 1;
+	double substepParams[8];
+	for (int j = 0; j < 8; j++) substepParams[j] = tickParams[j];
+	substepParams[0] = tickParams[0] / substeps;
+	const double *p = substepParams;
+	for (int substep = 0; substep < substeps; substep++) {
 	const double inverseH2 = 1.0 / (p[0] * p[0]);
 	body.resize((count + 1) * KBODY);
 	for (size_t i = 0; i <= count; i++) {
@@ -207,10 +215,13 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	Sweep &sweep = sweepPool();
 	sizes.resize(10);
 	for (int j = 0; j < 10; j++) sizes[j] = 0;
-	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts); sizes[2] = int32_t(iterations); sizes[3] = 0;
+	static const int iterationOverride = environmentNumber("AVBD_ITERATIONS", 0); // spike: 0 = the engine's
+	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts);
+	sizes[2] = int32_t(iterationOverride > 0 ? size_t(iterationOverride) : iterations); sizes[3] = 0;
 	sizes[4] = 4;
 	colour.resize(count + 2);
 	for (size_t i = 0; i < count + 2; i++) colour[i] = 0;
+	cheb.resize((count + 1) * 6);
 	const int blocks = sweep.blocks < int(count) ? sweep.blocks : int(count > 0 ? count : 1);
 	int colours = 1;
 	const bool split = blocks > 1 || sweep.threads > 1;
@@ -246,12 +257,14 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		for (size_t i = 0; i < count; i++) colour[i] = sweep.blockColour[blockOf(i)];
 		sweep.blocks = blocks;
 	}
-	params.resize(8);
+	params.resize(9);
+	static const int rhoMilli = environmentNumber("AVBD_RHO", 0);
+	params[8] = float(rhoMilli) / 1000.0f;
 	params[0] = float(p[1]); params[1] = float(p[2]); params[2] = float(p[3]); params[3] = float(p[4]);
 	params[4] = float(p[5] * p[5]); params[5] = float(p[6]); params[6] = float(p[0]); params[7] = float(p[7]);
 	GlobalParams_0 g{{body.data(), body.size()}, {contact, contacts * CONTACT}, {offsets.data(), offsets.size()},
 		{list.data(), list.size()}, {sizes.data(), sizes.size()}, {params.data(), params.size()}, {cursor.data(), cursor.size()},
-		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}};
+		{cvc.data(), cvc.size()}, {kf.data(), kf.size()}, {colour.data(), colour.size()}, {cheb.data(), cheb.size()}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
 	const double kernelStart = seconds();
@@ -316,6 +329,10 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	profileCopy += seconds() - kernelEnd;
 	profileSolve += seconds() - profileStart;
 	profileCalls++;
+	if (substep + 1 < substeps)
+		for (size_t c = 0; c < contacts; c++)
+			for (int j = 0; j < 3; j++) contact[c * CONTACT + 17 + j] = cvc[c * 3 + j];
+	}
 	lean_object *pair = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(pair, 0, s);
 	lean_ctor_set(pair, 1, r);

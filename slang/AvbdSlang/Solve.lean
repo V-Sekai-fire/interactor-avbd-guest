@@ -318,6 +318,7 @@ def pass2Entries : List String :=
   ["a00", "a10", "a11", "a20", "a21", "a22", "c00", "c01", "c02", "c10", "c11", "c12", "c20", "c21", "c22"]
 
 def colourOf (i : E) : E := call "int" [.index (v "colour") i]
+def cheb (i : E) : E := .index (v "cheb") i
 
 /-- Pass 1 over body i's list entries lo..hi: each contact's force, its stiffness and signed force to the scratch `kf`
     (one slot per list entry), and the linear block. On a floor contact body i is side B. -/
@@ -476,12 +477,29 @@ def mainFn : SlangFunctionDecl :=
           [ forI "c" (v "lo") (call "min" [v "hi", v "nf0"]) (dual false)
           , forI "c" (call "max" [v "lo", v "nf0"]) (v "hi") (dual true) ] []
       , .ifThen (eq (v "phase") (u 3)) [ forI "i" (v "lo") (v "hi") endStep ] []
+      -- Spike knob: params[8] = rho > 0 adds Chebyshev acceleration (Wang 2015, as VBD) to the
+      -- linear positions after each sweep: x = omega (x_hat - x_prev) + x_prev.
       , .ifThen (eq (v "phase") (u 4))
           [ let1 U "it" (u 0)
           , let1 U "moved" (u 1)
+          , let1 F "rho" (param 8)
+          , let1 F "omega" (f 1.0)
+          , forI "i" (u 0) (v "nb") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u 32))
+              ++ st3 cheb (v "i" * u 6 + u 3) (ld3 body (v "i" * u 32)))
           , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
               [ set (v "moved") (u 0)
               , forI "i" (u 0) (v "nb") primal
+              , .ifThen (gt (v "rho") (f 0.0))
+                  [ set (v "omega") (sel (eq (v "it") (u 0)) (f 1.0)
+                      (sel (eq (v "it") (u 1)) (f 2.0 / (f 2.0 - v "rho" * v "rho"))
+                        (f 4.0 / (f 4.0 - v "rho" * v "rho" * v "omega"))))
+                  , forI "i" (u 0) (v "nb")
+                      ([ let1 F3 "xh" (ld3 body (v "i" * u 32))
+                       , let1 F3 "xp" (ld3 cheb (v "i" * u 6))
+                       , let1 F3 "xn" (v "omega" * (v "xh" - v "xp") + v "xp") ]
+                       ++ st3 body (v "i" * u 32) (v "xn")
+                       ++ st3 cheb (v "i" * u 6) (ld3 cheb (v "i" * u 6 + u 3))
+                       ++ st3 cheb (v "i" * u 6 + u 3) (v "xn")) ] []
               , forI "c" (u 0) (v "nf0") (dual false), forI "c" (v "nf0") (v "nc") (dual true)
               , set (v "it") (v "it" + u 1) ]
           , forI "i" (u 0) (v "nb") endStep
@@ -493,7 +511,7 @@ def bnd (n : Nat) (name : String) (t : SlangType) : SlangBinding :=
 def solveModule : SlangShaderModule :=
   { globals := [ bnd 0 "body" (.rwBuf F), bnd 1 "contact" (.rwBuf F), bnd 2 "offsets" (.rwBuf U),
                  bnd 3 "list" (.rwBuf U), bnd 4 "sizes" (.rwBuf U), bnd 5 "params" (.roBuf F), bnd 6 "cursor" (.rwBuf U),
-                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U) ]
+                 bnd 7 "cvc" (.rwBuf F), bnd 8 "kf" (.rwBuf F), bnd 9 "colour" (.rwBuf U), bnd 10 "cheb" (.rwBuf F) ]
     functions := [quatDiffFn, quatAddFn, mainFn] }
 
 end AvbdSlang
