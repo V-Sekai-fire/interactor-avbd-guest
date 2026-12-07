@@ -20,7 +20,9 @@ def main (args : List String) : IO Unit := do
   let seed := (args[3]?.getD "0").toNat!
   let defect := (args[4]?.getD "0").toNat!
   let kernel := (args[5]?.getD "1") == "1"
-  let w0 := Cube.reset cubes layout seed defect kernel
+  -- AVBD_FIRST=k: this island holds cubes k..k+cubes-1 of the layout (an island's Morton block of the ground).
+  let first := ((← IO.getEnv "AVBD_FIRST").getD "0").toNat!
+  let w0 := Cube.reset cubes layout seed defect kernel (first := first)
   let mut w := match args[6]? with
     | some n => if defect == 1 then w0 else { w0 with iterations := n.toNat! }
     | none => w0

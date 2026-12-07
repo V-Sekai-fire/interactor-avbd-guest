@@ -150,11 +150,24 @@ def CS : Nat := 46
 
 @[inline] def toIndex (x : Float) : Nat := x.toUInt64.toNat
 
+/-- Gather the even bits of `n` (inverse of spreading by one): a 2D Morton index's first axis. -/
+def compact1by1 (n : Nat) : Nat := Id.run do
+  let mut out := 0
+  for b in [0:32] do
+    out := out ||| (((n >>> (2 * b)) &&& 1) <<< b)
+  return out
+
+def F_3_75 : Float := 3.75
+
 /-- Start positions; the first four layouts are the MuJoCo guest's, its Z-up (x, y, z) mapped to (x, z, -y). -/
 def startPosition (i count layout : Nat) : V3 :=
   let fi := i.toFloat
   let (x, y, z) : Float × Float × Float :=
     match layout with
+    | 9 =>
+      -- On the ground in 2D Morton order on a 0.5 m pitch, centred for 256: a Morton prefix cell is a contiguous
+      -- index range, so an island of cubes first..first+n-1 is a square block of the ground.
+      ((compact1by1 i).toFloat * F_0_5 - F_3_75, (compact1by1 (i >>> 1)).toFloat * F_0_5 - F_3_75, F_0_1)
     | 3 =>
       let c := 16
       (((i % c).toFloat - (c / 2).toFloat) * F_0_5, ((i / c).toFloat - F_4_0) * F_0_5, F_0_1)
@@ -313,7 +326,7 @@ def harnessPosition (i count layout : Nat) : V3 :=
 /-- Defects the harness plants to check that its lanes catch them: 1 no solver iterations, 2 a 3 cm margin,
     3 gravity upward. -/
 def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : Bool := true)
-    (originUm : Int × Int × Int := (0, 0, 0)) : World := Id.run do
+    (originUm : Int × Int × Int := (0, 0, 0)) (first : Nat := 0) : World := Id.run do
   -- The origin's whole metres become every body's cell, the rest its local part.
   let cell : V3 := ⟨(originUm.1.fdiv 1000000).toFloat, (originUm.2.1.fdiv 1000000).toFloat, (originUm.2.2.fdiv 1000000).toFloat⟩
   let origin : V3 := ⟨(originUm.1.fmod 1000000).toFloat * F_MICROMETRE, (originUm.2.1.fmod 1000000).toFloat * F_MICROMETRE,
@@ -321,7 +334,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
+    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition (first + i) count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
@@ -855,7 +868,7 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
       let c := readF64 input (o + 8)
       let count := if c >= F_1_0 then c.toUInt64.toNat else w.count
       fresh := some { reset count (readF64 input (o + 16)).toUInt64.toNat (readF64 input (o + 32)).toUInt64.toNat
-        (readF64 input (o + 40)).toUInt64.toNat with sleep := w.sleep }
+        (readF64 input (o + 40)).toUInt64.toNat (first := (readF64 input (o + 24)).toUInt64.toNat) with sleep := w.sleep }
       continue
     if gid >= 1 && gid <= w.count then
       let i := gid - 1
