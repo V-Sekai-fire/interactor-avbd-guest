@@ -760,6 +760,27 @@ def holdPoses (w : World) : FloatArray := Id.run do
       for k in [0:8] do out := out.set! (i * 8 + k) pose[k]!
   return out
 
+/-- Driven cubes' velocities set to reach their targets this tick, so the broadphase's predictive reach covers the
+    move (the solve itself ignores them for a driven body). -/
+def seedDriven (w : World) : World := Id.run do
+  if w.targets.size != w.count * 8 then return w
+  let mut s := w.s
+  for i in [0:w.count] do
+    if w.targets.get! (i * 8) != F_0_0 then
+      let o := i * BS
+      let tp : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
+      let t : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
+      let q := rdQ s (o + 3)
+      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
+      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
+      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
+      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
+      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
+      let sine := (ex * ex + ey * ey + ez * ez).sqrt
+      let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
+      s := wr3 (wr3 s (o + 7) ((tp - rd3 s (o + CELL) - rd3 s o) * (F_1_0 / DT))) (o + 10) ⟨ex * rate, ey * rate, ez * rate⟩
+  return { w with s }
+
 /-- v capped at light speed, w so that the corners move no faster than light. -/
 def lightCap (v : V3) (limit : Float) : V3 :=
   let len := (v.dot v).sqrt
@@ -819,7 +840,7 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
         w := { w with s }
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
   w := { w with targets := if (ops > 0 || tracked) && w.held.any id then holdPoses w else FloatArray.empty }
-  return step w
+  return step (seedDriven w)
 
 @[inline] def pushU32 (b : ByteArray) (v : Nat) : ByteArray :=
   let v := v.toUInt32

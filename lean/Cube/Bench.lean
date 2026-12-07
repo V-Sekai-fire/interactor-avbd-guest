@@ -81,7 +81,7 @@ def main (args : List String) : IO Unit := do
       for k in [0:7] do hand := hand.set! (i * 7 + k) pose[k]!
       w := { w with hand, held := (Array.replicate w.count false).set! i true,
                     forced := (Array.replicate w.count false).set! i true }
-      w := { w with targets := Cube.holdPoses w }
+      w := Cube.seedDriven { w with targets := Cube.holdPoses w }
     let t0 ← IO.monoNanosNow
     w := Cube.step w
     -- An effect on the result, so the compiler cannot move the pure step past the clock.

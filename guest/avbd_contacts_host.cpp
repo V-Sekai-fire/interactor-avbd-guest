@@ -60,6 +60,10 @@ double floorSpeculation(const double *b, double bound, double dt, double gravity
 }
 Grow<int32_t> range, sizes, oldFloorEmpty;
 Grow<float> floorIn, pairIn, poly;
+// How far a neighbour can shove each cube this step: the farthest any candidate partner moves (its sweep and spin).
+// A cube at rest under a fast one gets no reach of its own, so without this its contacts beyond the margin are
+// missing and the shove drives it into the floor or the next cube within one step.
+Grow<double> shove;
 Grow<int32_t> pairIds, newMan, manOut, manCur;
 }
 
@@ -82,6 +86,17 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	manCur.resize(count + 2);
 	const int cores = avbd_core_count();
 	poly.resize(160 * size_t(cores));
+	const double bound = lean_float_array_cptr(paramArray)[7], dt = lean_float_array_cptr(paramArray)[10];
+	shove.resize(count + 1);
+	for (size_t i = 0; i <= count; i++) shove.ptr[i] = 0;
+	for (size_t r = 0; r < npairs; r++) {
+		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
+		size_t a = packed >> 16, b = packed & 65535;
+		const double moveA = sweepReach(d + a * BODY, dt) + spinReach(d + a * BODY, bound, dt);
+		const double moveB = sweepReach(d + b * BODY, dt) + spinReach(d + b * BODY, bound, dt);
+		if (moveB > shove.ptr[a]) shove.ptr[a] = moveB;
+		if (moveA > shove.ptr[b]) shove.ptr[b] = moveA;
+	}
 	for (size_t r = 0; r < npairs; r++) {
 		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
 		size_t a = packed >> 16, b = packed & 65535;
@@ -92,8 +107,8 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 			delta[j] = cube_layout::cellDelta(d + a * BODY, d + b * BODY, j);
 			pairIn.ptr[r * 4 + j] = float(delta[j]);
 		}
-		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2],
-			lean_float_array_cptr(paramArray)[7], lean_float_array_cptr(paramArray)[10]));
+		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2], bound, dt)
+			+ (shove.ptr[a] > shove.ptr[b] ? shove.ptr[a] : shove.ptr[b]));
 	}
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
@@ -147,7 +162,8 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	}
 	// Each cube's speculative reach over the floor.
 	speculate.resize(count + 1);
-	for (size_t i = 0; i < count; i++) speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]));
+	for (size_t i = 0; i < count; i++)
+		speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]) + shove.ptr[i]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
 		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
