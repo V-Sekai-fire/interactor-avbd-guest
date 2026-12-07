@@ -17,6 +17,8 @@ def F_5000_0 : Float := 5000.0
 def F_0_101 : Float := 0.101
 def F_0_12 : Float := 0.12
 def F_0_201 : Float := 0.201
+-- The harness's side pitch: a cube turned by the 5 degree start jitter, moved 2 mm, still clears its neighbour.
+def F_0_222 : Float := 0.222
 def F_0_03 : Float := 0.03
 def F_0_1 : Float := 0.1
 def F_0_11 : Float := 0.11
@@ -28,10 +30,8 @@ def F_0_25 : Float := 0.25
 def F_0_35 : Float := 0.35
 def F_0_4 : Float := 0.4
 def F_0_5 : Float := 0.5
-def F_100_0 : Float := 100.0
 def F_1_0 : Float := 1.0
 def F_1_0em300 : Float := 1.0e-300
-def F_200_0 : Float := 200.0
 def F_2_0 : Float := 2.0
 def F_2_5em5 : Float := 2.5e-5
 def F_3_0 : Float := 3.0
@@ -92,15 +92,20 @@ def DT : Float := 0.015625
 
 -- AVBD (Giles et al. 2025, after savant117/avbd-demo3d): its defaults, with the collision margin scaled from
 -- the demo's 1 m boxes to these 0.2 m cubes.
-def ITERATIONS : Nat := 3 -- frontier harness 2026-12-06: 3 holds every level 8/8, 2 loses four
-def ALPHA : Float := 0.99 -- stabilisation: share of the step-start error kept
+-- No-interpenetration gate 2026-12-07 (spike/preserve): at (3, 3e5) a resting cube sank 1.4 mm, the 8-tower 8.4 mm, a
+-- 7 m/s throw 21 mm; (10, 3e6) keeps all under 0.6 mm and every frontier level 8/8, the 125 block at 0.72 ms.
+def ITERATIONS : Nat := 10
+-- MuJoCo oracle 2026-12-07: 0.99 left about 1 mm of sag per contact layer; 0.9 passes every level 8/8.
+def ALPHA : Float := 0.9 -- stabilisation: share of the step-start error kept
 -- Penalty ramp and floor; frontier harness 2026-12-06: (1e5, 1) passed the person-on-a-chair 5/8, (3e5, 1e3) passes
 -- every level 8/8 and 16/16 held-out chair seeds; 1e4 lost the 8-tower, 1e6 the chair.
-def BETA : Float := 300000.0
+def BETA : Float := 3000000.0
 def GAMMA : Float := 0.999 -- warm-start decay
 def PENALTY_MIN : Float := 1000.0
 def PENALTY_MAX : Float := 10000000000.0
 def MARGIN : Float := 0.002
+-- The depth a resting contact settles at. The demo used the margin (2 mm per stacked layer against MuJoCo's 0.04).
+def REST_DEPTH : Float := 0.0005
 def STICK_THRESHOLD : Float := 0.00001
 
 -- Body record: p 0..2, q 3..6 (w x y z), v 7..9, w 10..12, initial p 13..15, initial q 16..19,
@@ -199,6 +204,13 @@ structure World where
   records : ByteArray := ByteArray.empty
   /-- Last step's floor contacts per cube, (first, count) as int32 bytes, which the contact kernel matches against. -/
   floorRanges : ByteArray := ByteArray.empty
+  /-- Ticks each cube has stayed under the sleep speeds; an island whose cubes all reach SLEEP_TICKS sleeps. -/
+  quiet : Array Nat := #[]
+  /-- Driven cubes' predicted poses, 8 per cube: driven flag, absolute position, rotation (w x y z); the solve
+      projects them out of contact instead of integrating velocity. Empty when no cube is driven. -/
+  targets : FloatArray := FloatArray.empty
+  /-- Island sleep on (the bench's AVBD_SLEEP=1, and the live world). -/
+  sleep : Bool := false
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -269,16 +281,30 @@ def blockPosition (i count : Nat) : V3 :=
   let x := i % side
   let z := (i / side) % side
   let y := i / (side * side)
-  ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_201, F_0_12 + y.toFloat * F_0_22,
-   (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_201⟩
+  ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_222, F_0_12 + y.toFloat * F_0_22,
+   (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_222⟩
 
-/-- Layouts 5 (a tower), 6 (a cube block) and 7 (CHAIR_PERSON) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
+/-- Layout 8, the scaled-down CPK world: players of 20 cubes each (a 2 x 2 x 5 stack, 2 cm vertical gaps), on a
+    square grid 2 m apart. -/
+def cpkPosition (i count : Nat) : V3 :=
+  let players := (count + 19) / 20
+  let side := (List.range 1025).foldl (fun a k => if (k - 1) * (k - 1) < players then k else a) 1
+  let p := i / 20
+  let k := i % 20
+  let px := (p % side).toFloat - (side - 1).toFloat * F_0_5
+  let pz := (p / side).toFloat - (side - 1).toFloat * F_0_5
+  ⟨px * 2.0 + ((k % 2).toFloat - F_0_5) * F_0_222, F_0_12 + (k / 4).toFloat * F_0_22,
+   pz * 2.0 + (((k / 2) % 2).toFloat - F_0_5) * F_0_222⟩
+
+/-- Layouts 5 (a tower), 6 (a cube block), 7 (CHAIR_PERSON) and 8 (cpkPosition) for the frontier harness: 2 cm
+    vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
-  if layout == 7 then
+  if layout == 8 then cpkPosition i count
+  else if layout == 7 then
     let (x, level, z) := CHAIR_PERSON[i]!
     -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
     -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
-    ⟨Float.ofInt x * F_0_5 * F_0_21, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_21⟩
+    ⟨Float.ofInt x * F_0_5 * F_0_222, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_222⟩
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else blockPosition i count
 
@@ -293,7 +319,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let count := if layout == 7 then CHAIR_PERSON.size else max 1 (min 16384 count)
   let mut s := FloatArray.emptyWithCapacity ((count + 1) * BS + count * 8 * CS)
   for i in [0:count] do
-    let base := if layout >= 5 && layout <= 7 then harnessPosition i count layout else startPosition i count layout
+    let base := if layout >= 5 && layout <= 8 then harnessPosition i count layout else startPosition i count layout
     let (d, q) := jitter seed i
     s := pushBody s cell (origin + (base + d)) q MASS MOMENT
   s := pushBody s cell (origin + ⟨F_0_0, -FLOOR_HALF, F_0_0⟩) ⟨F_1_0, F_0_0, F_0_0, F_0_0⟩ F_0_0 F_0_0
@@ -302,7 +328,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false
   return world
 
 /-! ## Contacts -/
@@ -323,7 +349,9 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
 @[extern "cube_records_of"] opaque recordsOf (s : @& FloatArray) (start n : USize) : ByteArray
 
 def contactParams (margin penaltyMin gravity : Float) : FloatArray :=
-  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF, DT, gravity]⟩
+  -- Defect 2's wide margin is also its rest depth, so the planted sag still shows.
+  ⟨#[margin, penaltyMin, PENALTY_MAX, ALPHA, GAMMA, FRICTION, F_2_5em5, BOUND, HALF, FLOOR_HALF, DT, gravity,
+     if margin > MARGIN then margin else REST_DEPTH]⟩
 
 /-! ## Solver -/
 
@@ -545,16 +573,96 @@ def ISLAND_REACH : Float := 2.0 * (0.1 + 0.06)
 
 /-- The Slang kernel (slang/AvbdSlang/Solve.lean, compiled by slangc): the same iterations on float deltas. -/
 @[extern "cube_avbd_solve"] opaque avbdSolve (s : FloatArray) (records : ByteArray) (count contacts iterations : USize)
-  (params : @& FloatArray) : FloatArray × ByteArray
+  (params : @& FloatArray) (targets : @& FloatArray) : FloatArray × ByteArray
 
 def kernelParams (beta gravity : Float) : FloatArray :=
   ⟨#[DT, ALPHA, beta, PENALTY_MAX, STICK_THRESHOLD, F_WIRE_QUANTUM, BOUND, gravity]⟩
+
+/-- Island sleep (like Jolt's 0.5 s at 0.03 m/s): a cube is quiet while every point of it moves slower than
+    SLEEP_SPEED; an island sleeps once all its cubes have been quiet SLEEP_TICKS ticks. -/
+def SLEEP_SPEED : Float := 0.03
+def SLEEP_TICKS : Nat := 32
+
+@[extern "cube_sleep_gather"] opaque sleepGather (s : @& FloatArray) (records floor manifolds awake : @& ByteArray)
+  (count : USize) : FloatArray × ByteArray × ByteArray × ByteArray
+@[extern "cube_sleep_scatter"] opaque sleepScatter (s : FloatArray) (compact : @& FloatArray)
+  (records floor manifolds awake : @& ByteArray) (count : USize) : FloatArray × ByteArray × ByteArray × ByteArray
+
+/-- Which cubes the step solves: islands with a cube not yet quiet, then every island a candidate pair joins to
+    one of those, until none does. -/
+def awakeMask (w : World) (pairs island : Array Nat) : Array Bool := Id.run do
+  let count := w.count
+  let quiet := if w.quiet.size == count then w.quiet else Array.replicate count 0
+  let mut islandAwake := Array.replicate (count + 1) false
+  for i in [0:count] do
+    if quiet[i]! < SLEEP_TICKS || w.forced[i]! then islandAwake := islandAwake.set! island[i]! true
+  let mut changed := true
+  while changed do
+    changed := false
+    for p in pairs do
+      let ia := island[p / 65536]!
+      let ib := island[p % 65536]!
+      if islandAwake[ia]! != islandAwake[ib]! then
+        islandAwake := (islandAwake.set! ia true).set! ib true
+        changed := true
+  return (Array.range count).map (fun i => islandAwake[island[i]!]!)
+
+/-- Quiet ticks after the step: a solved cube counts up while slow, restarts when not; a sleeper keeps its count. -/
+def updateQuiet (w : World) (awake : Array Bool) : Array Nat := Id.run do
+  let mut quiet := if w.quiet.size == w.count then w.quiet else Array.replicate w.count 0
+  for i in [0:w.count] do
+    if awake[i]! then
+      let o := i * BS
+      let v := rd3 w.s (o + 7)
+      let a := rd3 w.s (o + 10)
+      let slow := v.dot v < SLEEP_SPEED * SLEEP_SPEED && a.dot a * (BOUND * BOUND) < SLEEP_SPEED * SLEEP_SPEED
+      quiet := quiet.set! i (if slow && !w.forced[i]! then quiet[i]! + 1 else 0)
+  return quiet
+
+def stepAll (w : World) (ns : FloatArray) (pairs island : Array Nat) : World :=
+  let count := w.count
+  let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
+    w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
+  let contacts := records.size / (CS * 4)
+  let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
+    (kernelParams w.beta w.gravity) w.targets
+  { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
+
+/-- The kernel step over the awake cubes only (sleepGather's compact world), written back by sleepScatter. -/
+def stepAwake (w : World) (ns : FloatArray) (pairs island : Array Nat) (awake : Array Bool) : World := Id.run do
+  let count := w.count
+  let mask := ByteArray.mk (awake.map (fun b => if b then (1 : UInt8) else 0))
+  let mut index := Array.replicate (count + 1) 0
+  let mut next := 0
+  for i in [0:count] do
+    if awake[i]! then
+      index := index.set! i next
+      next := next + 1
+  let compactPairs := (pairs.filter (fun p => awake[p / 65536]! && awake[p % 65536]!)).map
+    (fun p => index[p / 65536]! * 65536 + index[p % 65536]!)
+  let (cs, oldRecords, oldFloor, oldManifolds) := sleepGather ns w.records w.floorRanges w.manifolds mask count.toUSize
+  let (records, floorRanges, manifolds) := buildContacts cs oldRecords oldFloor oldManifolds compactPairs
+    next.toUSize (oldRecords.size / (CS * 4)).toUSize (contactParams w.margin w.penaltyMin w.gravity)
+  let contacts := records.size / (CS * 4)
+  let mut targets := FloatArray.empty
+  if w.targets.size == count * 8 then
+    for i in [0:count] do
+      if awake[i]! then
+        for j in [0:8] do targets := targets.push (w.targets.get! (i * 8 + j))
+  let (cs, records) := avbdSolve cs records next.toUSize contacts.toUSize w.iterations.toUSize
+    (kernelParams w.beta w.gravity) targets
+  let (s, records, floorRanges, manifolds) := sleepScatter ns cs records floorRanges manifolds mask count.toUSize
+  return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
 
 def step (w : World) : World := Id.run do
   let count := w.count
   let bodyEnd := (count + 1) * BS
   let ns := floatPrefix w.s bodyEnd.toUSize bodyEnd.toUSize
   let (pairs, island) := broadphase ns count.toUSize (F_2_0 * BOUND + w.margin) ISLAND_REACH BOUND DT
+  if w.kernel && w.sleep then
+    let awake := awakeMask w pairs island
+    let w := if awake.all id then stepAll w ns pairs island else stepAwake w ns pairs island awake
+    return { w with quiet := updateQuiet w awake }
   let (records, floorRanges, manifolds) := buildContacts ns w.records w.floorRanges w.manifolds pairs count.toUSize
     w.contacts.toUSize (contactParams w.margin w.penaltyMin w.gravity)
   let contacts := records.size / (CS * 4)
@@ -562,11 +670,20 @@ def step (w : World) : World := Id.run do
   if w.kernel then
     -- The kernel runs the step's start and end itself; the request tail after the bodies is left for the next copy.
     let (s, records) := avbdSolve ns records count.toUSize contacts.toUSize w.iterations.toUSize
-      (kernelParams w.beta w.gravity)
+      (kernelParams w.beta w.gravity) w.targets
     return { w with s, records, floorRanges, contacts, manifolds, island, contactsLastStep := contacts }
   -- The oracle: the same iterations in Lean, on the records widened to doubles after the bodies.
   let mut s := appendRecords ns records
   s := forRange (beginStep w.gravity) 0 count s
+  -- Driven cubes (the kernel's slot 31): the predicted pose is the inertial target and the first guess.
+  if w.targets.size == count * 8 then
+    for i in [0:count] do
+      if w.targets.get! (i * 8) != F_0_0 then
+        let o := i * BS
+        let t : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
+        let inCell := t - rd3 s (o + CELL)
+        let q : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
+        s := wrQ (wr3 (wrQ (wr3 s (o + 20) inCell) (o + 23) q) o inCell) (o + 3) q
   -- Body-to-contact lists (Cloth.Avbd.AdjacencyKwise's CSR with K = 2); the kernel builds its own.
   let mut counts := Array.replicate (count + 2) 0
   for c in [0:contacts] do
@@ -606,36 +723,68 @@ def step (w : World) : World := Id.run do
 
 def digest (w : World) : UInt64 := digestState w.s w.count.toUSize BS.toUSize
 
-def HOLD_MAX_SPEED : Float := 6.0
-def HOLD_MAX_ANGULAR_SPEED : Float := 12.0
+/-- The world's speed of light (m/s), the one speed limit: no body moves, and no hand or throw drives one, faster
+    than this; for a turn it bounds the corners' speed. A world constant we choose, not a tuning knob. -/
+def LIGHT_SPEED : Float := 100.0
 
-/-- Velocity-limited tracking toward the hand, so a held cube pushed into another resolves through contacts. -/
-def driveHeld (w : World) (i : Nat) : FloatArray :=
-  let o := i * BS
-  let s := w.s
-  -- The hand is absolute (the wire's); its offset from the body goes through the body's cell first.
-  let hp := rd3 w.hand (i * 7) - rd3 s (o + CELL)
-  let lin : V3 := (hp - rd3 s o) * (F_1_0 / DT)
-  let speed := (lin.dot lin).sqrt
-  let lin : V3 := if speed > HOLD_MAX_SPEED then lin * (HOLD_MAX_SPEED / speed) else lin
-  let q := rdQ s (o + 3)
-  let t : Q := rdQ w.hand (i * 7 + 3)
-  -- e = t * conj(q), the turn from the body to the hand in world axes.
-  let bw := q.w
-  let bx := -q.x
-  let by_ := -q.y
-  let bz := -q.z
-  let ew := t.w * bw - t.x * bx - t.y * by_ - t.z * bz
-  let ex := t.w * bx + t.x * bw + t.y * bz - t.z * by_
-  let ey := t.w * by_ - t.x * bz + t.y * bw + t.z * bx
-  let ez := t.w * bz + t.x * by_ - t.y * bx + t.z * bw
-  let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
-  let sine := (ex * ex + ey * ey + ez * ez).sqrt
-  let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
-  let ang : V3 := ⟨ex * rate, ey * rate, ez * rate⟩
-  let aspeed := (ang.dot ang).sqrt
-  let ang : V3 := if aspeed > HOLD_MAX_ANGULAR_SPEED then ang * (HOLD_MAX_ANGULAR_SPEED / aspeed) else ang
-  wr3 (wr3 s (o + 7) lin) (o + 10) ang
+/-- The pose a held cube is driven to this tick: the hand, reached no faster than light. The solve projects it out
+    of contact (the driven body's inertial target, no gravity). 8 per cube, empty when none is held. -/
+def holdPoses (w : World) : FloatArray := Id.run do
+  let reach := LIGHT_SPEED * DT
+  let mut out := FloatArray.mk (Array.replicate (w.count * 8) F_0_0)
+  for i in [0:w.count] do
+    if w.held[i]! then
+      let o := i * BS
+      let s := w.s
+      let here := rd3 s (o + CELL) + rd3 s o
+      let d := rd3 w.hand (i * 7) - here
+      let len := (d.dot d).sqrt
+      let p := if len > reach then here + d * (reach / len) else here + d
+      let q := rdQ s (o + 3)
+      let t : Q := rdQ w.hand (i * 7 + 3)
+      -- e = t * conj(q), the turn from the body to the hand in world axes.
+      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
+      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
+      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
+      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
+      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
+      let sine := (ex * ex + ey * ey + ez * ez).sqrt
+      let angle := F_2_0 * Float.atan2 sine ew
+      let r : Q := if angle * BOUND <= reach || sine <= F_1_0em300 then t else
+        let half := F_0_5 * reach / BOUND
+        let k := Float.sin half / sine
+        let (cw, cx, cy, cz) := (Float.cos half, ex * k, ey * k, ez * k)
+        ⟨cw * q.w - cx * q.x - cy * q.y - cz * q.z, cw * q.x + cx * q.w + cy * q.z - cz * q.y,
+         cw * q.y - cx * q.z + cy * q.w + cz * q.x, cw * q.z + cx * q.y - cy * q.x + cz * q.w⟩
+      let pose := #[F_1_0, p.x, p.y, p.z, r.w, r.x, r.y, r.z]
+      for k in [0:8] do out := out.set! (i * 8 + k) pose[k]!
+  return out
+
+/-- Driven cubes' velocities set to reach their targets this tick, so the broadphase's predictive reach covers the
+    move (the solve itself ignores them for a driven body). -/
+def seedDriven (w : World) : World := Id.run do
+  if w.targets.size != w.count * 8 then return w
+  let mut s := w.s
+  for i in [0:w.count] do
+    if w.targets.get! (i * 8) != F_0_0 then
+      let o := i * BS
+      let tp : V3 := ⟨w.targets.get! (i * 8 + 1), w.targets.get! (i * 8 + 2), w.targets.get! (i * 8 + 3)⟩
+      let t : Q := ⟨w.targets.get! (i * 8 + 4), w.targets.get! (i * 8 + 5), w.targets.get! (i * 8 + 6), w.targets.get! (i * 8 + 7)⟩
+      let q := rdQ s (o + 3)
+      let ew := t.w * q.w + t.x * q.x + t.y * q.y + t.z * q.z
+      let ex := -t.w * q.x + t.x * q.w - t.y * q.z + t.z * q.y
+      let ey := -t.w * q.y + t.x * q.z + t.y * q.w - t.z * q.x
+      let ez := -t.w * q.z - t.x * q.y + t.y * q.x + t.z * q.w
+      let (ew, ex, ey, ez) := if ew < F_0_0 then (-ew, -ex, -ey, -ez) else (ew, ex, ey, ez)
+      let sine := (ex * ex + ey * ey + ez * ez).sqrt
+      let rate := if sine > F_1_0em300 then F_2_0 * Float.atan2 sine ew / (sine * DT) else F_0_0
+      s := wr3 (wr3 s (o + 7) ((tp - rd3 s (o + CELL) - rd3 s o) * (F_1_0 / DT))) (o + 10) ⟨ex * rate, ey * rate, ez * rate⟩
+  return { w with s }
+
+/-- v capped at light speed, w so that the corners move no faster than light. -/
+def lightCap (v : V3) (limit : Float) : V3 :=
+  let len := (v.dot v).sqrt
+  if len > limit then v * (limit / len) else v
 
 @[inline] def readU32 (b : ByteArray) (o : Nat) : Nat :=
   -- In UInt32: a Nat shift goes through GMP.
@@ -648,7 +797,6 @@ def driveHeld (w : World) (i : Nat) : FloatArray :=
     bits := bits ||| ((b.get! (o + k)).toUInt64 <<< (8 * k).toUInt64)
   return Float.ofBits bits
 
-def clampAbs (x limit : Float) : Float := max (-limit) (min limit x)
 
 /-- Applies the ops of one input buffer, steps once. -/
 @[extern "cube_hold_targets"] opaque holdTargets (input : @& ByteArray) (count : USize) : FloatArray
@@ -686,16 +834,13 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
       else if opcode == 1 then
         let o2 := i * BS
         let mut s := w.s
-        for c in [0:3] do
-          s := s.set! (o2 + 7 + c) (clampAbs (readF64 input (o + 8 + 8 * c)) F_100_0)
-          s := s.set! (o2 + 10 + c) (clampAbs (readF64 input (o + 32 + 8 * c)) F_200_0)
+        let v : V3 := ⟨readF64 input (o + 8), readF64 input (o + 16), readF64 input (o + 24)⟩
+        let a : V3 := ⟨readF64 input (o + 32), readF64 input (o + 40), readF64 input (o + 48)⟩
+        s := wr3 (wr3 s (o2 + 7) (lightCap v LIGHT_SPEED)) (o2 + 10) (lightCap a (LIGHT_SPEED / BOUND))
         w := { w with s }
   -- Only an op holds a cube (held starts false each tick), so a tick without ops skips the scan.
-  if ops > 0 || tracked then
-    for i in [0:w.count] do
-      if w.held[i]! then
-        w := { w with s := driveHeld w i }
-  return step w
+  w := { w with targets := if (ops > 0 || tracked) && w.held.any id then holdPoses w else FloatArray.empty }
+  return step (seedDriven w)
 
 @[inline] def pushU32 (b : ByteArray) (v : Nat) : ByteArray :=
   let v := v.toUInt32

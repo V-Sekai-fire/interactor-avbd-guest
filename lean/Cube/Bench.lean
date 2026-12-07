@@ -3,6 +3,7 @@ import Cube.Engine
 /-- The rest level of cube i in a frontier layout: 5 a tower, 6 a block, 7 a person on a chair, anything else one level. -/
 def restLevel (layout count i : Nat) : Nat :=
   if layout == 7 then (Cube.CHAIR_PERSON[i]!).2.1
+  else if layout == 8 then (i % 20) / 4
   else if layout == 5 then i
   else if layout == 6 then
     let side := (List.range 33).foldl (fun a k => if k * k * k <= count then k else a) 1
@@ -25,11 +26,86 @@ def main (args : List String) : IO Unit := do
     | none => w0
   if let some b := args[7]? then w := { w with beta := b.toNat!.toFloat }
   if let some m := args[8]? then w := { w with penaltyMin := m.toNat!.toFloat }
+  if (← IO.getEnv "AVBD_SLEEP") == some "1" then w := { w with sleep := true }
+  -- AVBD_START=<file>: one cube per line, "px py pz qw qx qy qz vx vy vz wx wy wz" in the world frame as integers
+  -- scaled by 1e9, replacing the layout (the differential suite against Jolt and MuJoCo).
+  if let some path ← IO.getEnv "AVBD_START" then
+    let rows := ((← IO.FS.lines path).filter (· != "")).map
+      (fun l => ((l.splitOn " ").filter (· != "")).map (fun t => Float.ofInt t.toInt! / 1.0e9))
+    w := { Cube.reset rows.size 0 0 defect kernel with
+      sleep := w.sleep, iterations := w.iterations, beta := w.beta, penaltyMin := w.penaltyMin }
+    for i in [0:rows.size] do
+      let r := rows[i]!
+      let o := i * Cube.BS
+      let mut st := w.s
+      for j in [0:13] do st := st.set! (o + j) r[j]!
+      for j in [0:3] do st := st.set! (o + 27 + j) r[7 + j]!
+      w := { w with s := st }
+  let targetSpec ← IO.getEnv "AVBD_TARGET"
+  let dragSpec ← IO.getEnv "AVBD_DRAG"
+  let tracePath ← IO.getEnv "AVBD_TRACE"
+  let mut trace : Array String := #[]
   let start0 := w.s
+  -- AVBD_POKE_SECONDS=R: each player (20 cubes, layout 8) shoves one of its cubes at 1.5 m/s about once every R
+  -- seconds, chosen by a hash of (seed, tick, player); the realistic activity for the CPK score.
+  let pokeSeconds := ((← IO.getEnv "AVBD_POKE_SECONDS").getD "0").toNat!
+  let players := (w.count + 19) / 20
+  let mut tailNanos := 0
+  let mut worstNanos := 0
   let start ← IO.monoNanosNow
-  for _ in [0:ticks] do
+  for t in [0:ticks] do
+    if pokeSeconds > 0 then
+      w := { w with forced := Array.replicate w.count false }
+      for p in [0:players] do
+        let r := Cube.splitmix ((seed.toUInt64 * 1000003 + t.toUInt64) * 1000033 + p.toUInt64)
+        if (r % (pokeSeconds * 64).toUInt64) == 0 then
+          let i := min (w.count - 1) (p * 20 + ((r >>> 20) % 20).toNat)
+          let v : Cube.V3 := ⟨if (r >>> 40) % 2 == 0 then 1.5 else -1.5, 1.0, 0.0⟩
+          w := { w with s := Cube.wr3 w.s (i * Cube.BS + 7) v, forced := w.forced.set! i true }
+    -- AVBD_TARGET="x,y,z" (micrometres): cube 0 is driven to that point, unrotated, every tick (step 1's gate).
+    if let some spec := targetSpec then
+      let parts := (spec.splitOn ",").map (fun t => Float.ofInt t.trim.toInt! / 1.0e6)
+      let mut targets := FloatArray.mk (Array.replicate (w.count * 8) 0.0)
+      targets := ((((targets.set! 0 1.0).set! 1 parts[0]!).set! 2 parts[1]!).set! 3 parts[2]!).set! 4 1.0
+      w := { w with targets }
+    -- AVBD_DRAG="i,vx,vy,vz" (mm/s): a hand holds cube i from its start pose and moves at v (step 2's gate).
+    if let some spec := dragSpec then
+      let parts := (spec.splitOn ",").map (fun t => t.trim.toInt!)
+      let i := parts[0]!.toNat
+      let v : Cube.V3 := ⟨Float.ofInt parts[1]! / 1000.0, Float.ofInt parts[2]! / 1000.0, Float.ofInt parts[3]! / 1000.0⟩
+      let o := i * Cube.BS
+      let p := Cube.rd3 start0 (o + Cube.CELL) + Cube.rd3 start0 o + v * (Cube.DT * (t + 1).toFloat)
+      let q := Cube.rdQ start0 (o + 3)
+      let pose := #[p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+      let mut hand := w.hand
+      for k in [0:7] do hand := hand.set! (i * 7 + k) pose[k]!
+      w := { w with hand, held := (Array.replicate w.count false).set! i true,
+                    forced := (Array.replicate w.count false).set! i true }
+      w := Cube.seedDriven { w with targets := Cube.holdPoses w }
+    let t0 ← IO.monoNanosNow
     w := Cube.step w
+    -- An effect on the result, so the compiler cannot move the pure step past the clock.
+    if w.s.size == 0 then IO.eprintln "empty"
+    let t1 ← IO.monoNanosNow
+    if tracePath.isSome then
+      for i in [0:w.count] do
+        let p := Cube.position w.s i
+        let q := Cube.rdQ w.s (i * Cube.BS + 3)
+        trace := trace.push s!"{t + 1} {i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
+    if 2 * t >= ticks then
+      tailNanos := tailNanos + (t1 - t0)
+      worstNanos := max worstNanos (t1 - t0)
   let stop ← IO.monoNanosNow
+  if let some path := tracePath then IO.FS.writeFile path (String.intercalate "\n" trace.toList ++ "\n")
+  IO.eprintln s!"tail ms_mean {tailNanos.toFloat / 1.0e6 / (ticks - ticks / 2).toFloat} ms_worst {worstNanos.toFloat / 1.0e6} awake_end {(w.quiet.filter (· < Cube.SLEEP_TICKS)).size}"
+  -- AVBD_DUMP=<file>: start and end pose of every cube, "i px py pz qw qx qy qz" per line, for the MuJoCo oracle.
+  if let some path ← IO.getEnv "AVBD_DUMP" then
+    let line := fun (st : FloatArray) (i : Nat) =>
+      let p := Cube.position st i
+      let q := Cube.rdQ st (i * Cube.BS + 3)
+      s!"{i} {p.x} {p.y} {p.z} {q.w} {q.x} {q.y} {q.z}"
+    let rows := (List.range w.count).map (line start0) ++ ["end"] ++ (List.range w.count).map (line w.s)
+    IO.FS.writeFile path (String.intercalate "\n" rows ++ "\n")
   let mut worstY := 0.0
   let mut worstH := 0.0
   let mut speed := 0.0

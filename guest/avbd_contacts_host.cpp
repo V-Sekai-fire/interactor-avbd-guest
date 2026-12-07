@@ -17,6 +17,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <vector>
+#include <ctime>
+extern "C" void avbd_profile_contacts(double secondsSpent);
+extern "C" void avbd_parallel_for(int n, void (*fn)(void *, int, int, int), void *context);
+extern "C" int avbd_core_count();
 
 namespace {
 using cube_layout::BODY;
@@ -55,6 +60,10 @@ double floorSpeculation(const double *b, double bound, double dt, double gravity
 }
 Grow<int32_t> range, sizes, oldFloorEmpty;
 Grow<float> floorIn, pairIn, poly;
+// How far a neighbour can shove each cube this step: the farthest any candidate partner moves (its sweep and spin).
+// A cube at rest under a fast one gets no reach of its own, so without this its contacts beyond the margin are
+// missing and the shove drives it into the floor or the next cube within one step.
+Grow<double> shove;
 Grow<int32_t> pairIds, newMan, manOut, manCur;
 }
 
@@ -63,6 +72,8 @@ Grow<int32_t> pairIds, newMan, manOut, manCur;
 // (first, count) and each touching pair's manifold (b, first, count) bucketed by a, for the next step's match.
 extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg oldRecords, b_lean_obj_arg oldFloor,
 		b_lean_obj_arg oldManifolds, b_lean_obj_arg pairs, size_t count, size_t oldContacts, b_lean_obj_arg paramArray) {
+	timespec profileStart;
+	clock_gettime(CLOCK_MONOTONIC, &profileStart);
 	const double *d = lean_float_array_cptr(state);
 	const size_t npairs = lean_array_size(pairs);
 	const size_t most = 4 * npairs + 4 * count;
@@ -73,7 +84,19 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	newMan.resize(npairs * 4 + 4);
 	manOut.resize(count + 2 + npairs * 3 + 3);
 	manCur.resize(count + 2);
-	poly.resize(160);
+	const int cores = avbd_core_count();
+	poly.resize(160 * size_t(cores));
+	const double bound = lean_float_array_cptr(paramArray)[7], dt = lean_float_array_cptr(paramArray)[10];
+	shove.resize(count + 1);
+	for (size_t i = 0; i <= count; i++) shove.ptr[i] = 0;
+	for (size_t r = 0; r < npairs; r++) {
+		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
+		size_t a = packed >> 16, b = packed & 65535;
+		const double moveA = sweepReach(d + a * BODY, dt) + spinReach(d + a * BODY, bound, dt);
+		const double moveB = sweepReach(d + b * BODY, dt) + spinReach(d + b * BODY, bound, dt);
+		if (moveB > shove.ptr[a]) shove.ptr[a] = moveB;
+		if (moveA > shove.ptr[b]) shove.ptr[b] = moveA;
+	}
 	for (size_t r = 0; r < npairs; r++) {
 		size_t packed = lean_unbox(lean_array_get_core(pairs, r));
 		size_t a = packed >> 16, b = packed & 65535;
@@ -84,8 +107,8 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 			delta[j] = cube_layout::cellDelta(d + a * BODY, d + b * BODY, j);
 			pairIn.ptr[r * 4 + j] = float(delta[j]);
 		}
-		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2],
-			lean_float_array_cptr(paramArray)[7], lean_float_array_cptr(paramArray)[10]));
+		pairIn.ptr[r * 4 + 3] = float(pairSpeculation(d + a * BODY, d + b * BODY, delta[0], delta[1], delta[2], bound, dt)
+			+ (shove.ptr[a] > shove.ptr[b] ? shove.ptr[a] : shove.ptr[b]));
 	}
 	rotation.resize((count + 1) * 4);
 	for (size_t i = 0; i <= count; i++)
@@ -116,17 +139,31 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	float *old = reinterpret_cast<float *>(lean_sarray_cptr(oldRecords));
 	lean_object *records = lean_alloc_sarray(1, 0, most * CONTACT * sizeof(float));
 	float *out = reinterpret_cast<float *>(lean_sarray_cptr(records));
-	sizes.resize(4);
+	sizes.resize(8);
+	for (int j = 0; j < 8; j++) sizes.ptr[j] = 0;
 	sizes.ptr[0] = int32_t(npairs);
 	sizes.ptr[1] = int32_t(count);
 	sizes.ptr[2] = oldValid ? 1 : 0;
 	sizes.ptr[3] = 0;
 	const double *p = lean_float_array_cptr(paramArray);
-	params.resize(12);
-	for (int j = 0; j < 12; j++) params.ptr[j] = float(p[j]);
+	params.resize(13);
+	for (int j = 0; j < 13; j++) params.ptr[j] = float(p[j]);
+	// Spike knobs for the MuJoCo oracle: AVBD_MARGIN_UM the detection margin, AVBD_REST_UM the rest depth.
+	for (auto [name, slot] : {std::pair{"AVBD_MARGIN_UM", 0}, std::pair{"AVBD_REST_UM", 12}})
+		if (const char *text = getenv(name); text && *text) {
+			int micro = 0;
+			while (*text >= '0' && *text <= '9') micro = micro * 10 + (*text++ - '0');
+			params.ptr[slot] = float(micro) * 1e-6f;
+		}
+	if (const char *alpha = getenv("AVBD_ALPHA_MILLI"); alpha && *alpha) {
+		int milli = 0;
+		while (*alpha >= '0' && *alpha <= '9') milli = milli * 10 + (*alpha++ - '0');
+		params.ptr[3] = float(milli) / 1000.0f;
+	}
 	// Each cube's speculative reach over the floor.
 	speculate.resize(count + 1);
-	for (size_t i = 0; i < count; i++) speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]));
+	for (size_t i = 0; i < count; i++)
+		speculate.ptr[i] = float(floorSpeculation(d + i * BODY, p[7], p[10], p[11]) + shove.ptr[i]);
 	ContactsGlobalParams_0 g{{request.ptr, request.n}, {range.ptr, range.n},
 		{reinterpret_cast<Vector<float, 4> *>(rotation.ptr), count + 1}, {old, oldContacts * CONTACT}, {out, most * CONTACT},
 		{sizes.ptr, sizes.n}, {params.ptr, params.n}, {reinterpret_cast<Vector<float, 4> *>(floorIn.ptr), count},
@@ -137,7 +174,62 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 		{speculate.ptr, speculate.n}};
 	ComputeVaryingInput v{};
 	v.endGroupID = {1, 1, 1};
-	contacts_main_0(&v, nullptr, &g);
+	// The narrowphase appends in pair order on one core; the records are one per request, so they split over the
+	// cores (avbd_parallel_for) and land in the same slots whatever the core count.
+	if (cores <= 1) {
+		sizes.ptr[4] = 1;
+		contacts_main_0(&v, nullptr, &g);
+	} else {
+		// Pairs over the cores into fixed slots (4 per pair), each core with its own clipping scratch; then
+		// compacted here in pair order, which is the order the one-core pass appends in.
+		avbd_parallel_for(int(npairs), [](void *context, int lo, int hi, int worker) {
+			ContactsGlobalParams_0 mine = *static_cast<ContactsGlobalParams_0 *>(context);
+			int32_t local[8];
+			for (int j = 0; j < 8; j++) local[j] = mine.sizes_0[j];
+			local[4] = 3;
+			local[5] = lo;
+			local[6] = hi;
+			mine.sizes_0 = {local, 8};
+			mine.poly_0 = {mine.poly_0.data + 160 * worker, 160};
+			ComputeVaryingInput input{};
+			input.endGroupID = {1, 1, 1};
+			contacts_main_0(&input, nullptr, &mine);
+		}, &g);
+		int32_t nreq = 0, nman = 0;
+		for (size_t pi = 0; pi < npairs; pi++) {
+			const int32_t added = newMan.ptr[pi * 4 + 3];
+			if (added == 0) continue;
+			const int32_t a = newMan.ptr[pi * 4], b = newMan.ptr[pi * 4 + 1];
+			const int32_t from = int32_t(pi * 4);
+			if (from != nreq) {
+				memmove(request.ptr + size_t(nreq) * KREQUEST, request.ptr + size_t(from) * KREQUEST,
+					size_t(added) * KREQUEST * sizeof(float));
+				memmove(range.ptr + size_t(nreq) * 2, range.ptr + size_t(from) * 2, size_t(added) * 2 * sizeof(int32_t));
+			}
+			newMan.ptr[nman * 4] = a;
+			newMan.ptr[nman * 4 + 1] = b;
+			newMan.ptr[nman * 4 + 2] = nreq;
+			newMan.ptr[nman * 4 + 3] = added;
+			nman++;
+			nreq += added;
+		}
+		sizes.ptr[0] = nreq;
+		sizes.ptr[3] = nman;
+		sizes.ptr[4] = 4;
+		contacts_main_0(&v, nullptr, &g);
+	}
+	avbd_parallel_for(sizes.ptr[0], [](void *context, int lo, int hi, int) {
+		ContactsGlobalParams_0 mine = *static_cast<ContactsGlobalParams_0 *>(context);
+		int32_t local[8];
+		for (int j = 0; j < 8; j++) local[j] = mine.sizes_0[j];
+		local[4] = 2;
+		local[5] = lo;
+		local[6] = hi;
+		mine.sizes_0 = {local, 8};
+		ComputeVaryingInput input{};
+		input.endGroupID = {1, 1, 1};
+		contacts_main_0(&input, nullptr, &mine);
+	}, &g);
 	lean_to_sarray(records)->m_size = size_t(sizes.ptr[0]) * CONTACT * sizeof(float);
 	// The kernel bucketed this step's manifolds by body a (a counting sort): offsets per body, then entries.
 	const size_t manInts = count + 2 + size_t(sizes.ptr[3]) * 3;
@@ -146,6 +238,9 @@ extern "C" lean_obj_res cube_build_contacts(b_lean_obj_arg state, b_lean_obj_arg
 	lean_object *rest = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(rest, 0, floors);
 	lean_ctor_set(rest, 1, manifolds);
+	timespec profileEnd;
+	clock_gettime(CLOCK_MONOTONIC, &profileEnd);
+	avbd_profile_contacts((profileEnd.tv_sec - profileStart.tv_sec) + (profileEnd.tv_nsec - profileStart.tv_nsec) * 1e-9);
 	lean_object *triple = lean_alloc_ctor(0, 2, 0);
 	lean_ctor_set(triple, 0, records);
 	lean_ctor_set(triple, 1, rest);
@@ -462,4 +557,166 @@ extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count
 		netphys_rotation_codes_to_quaternion(hand.rotationCodes, targets + i * 8 + 4);
 	}
 	return result;
+}
+
+// Island sleep: the solver runs on the awake bodies only. Gather builds that compact world (awake bodies in order, then
+// the floor) and last step's records, floor ranges and manifolds in its indices; scatter writes the step back. Sleeping
+// bodies keep their pose with zero velocity and have no contacts; an island that wakes starts its contacts cold.
+namespace {
+// A growable array on malloc: leanc links no libstdc++, so std::vector's length_error is unresolved.
+template <typename T> struct Buf {
+	T *ptr = nullptr;
+	size_t n = 0, cap = 0;
+	Buf() = default;
+	Buf(size_t count, T value) { assign(count, value); }
+	Buf(const Buf &o) { for (size_t i = 0; i < o.n; i++) push_back(o.ptr[i]); }
+	Buf &operator=(Buf &&o) { std::swap(ptr, o.ptr); std::swap(n, o.n); std::swap(cap, o.cap); return *this; }
+	~Buf() { free(ptr); }
+	void reserve(size_t want) {
+		if (want <= cap) return;
+		cap = want < 16 ? 16 : want * 2;
+		ptr = static_cast<T *>(realloc(ptr, cap * sizeof(T)));
+	}
+	void push_back(T value) { reserve(n + 1); ptr[n++] = value; }
+	void append(const T *first, size_t count) { reserve(n + count); memcpy(ptr + n, first, count * sizeof(T)); n += count; }
+	void assign(size_t count, T value) { n = 0; reserve(count); for (size_t i = 0; i < count; i++) ptr[i] = value; n = count; }
+	void clear() { n = 0; }
+	bool empty() const { return n == 0; }
+	size_t size() const { return n; }
+	T *data() { return ptr; }
+	const T *data() const { return ptr; }
+	T &operator[](size_t i) { return ptr[i]; }
+	const T &operator[](size_t i) const { return ptr[i]; }
+};
+
+lean_object *pairOf(lean_object *a, lean_object *b) {
+	lean_object *p = lean_alloc_ctor(0, 2, 0);
+	lean_ctor_set(p, 0, a);
+	lean_ctor_set(p, 1, b);
+	return p;
+}
+
+lean_object *intBytes(const Buf<int32_t> &v) {
+	lean_object *o = lean_alloc_sarray(1, v.size() * 4, v.size() * 4);
+	if (!v.empty()) memcpy(lean_sarray_cptr(o), v.data(), v.size() * 4);
+	return o;
+}
+
+// Map of every body (and the floor, last) from one numbering to the other; -1 for a sleeping body.
+struct SleepMap {
+	Buf<int32_t> toCompact, toGlobal;
+	SleepMap(const uint8_t *awake, size_t count) : toCompact(count + 1, -1) {
+		for (size_t i = 0; i < count; i++)
+			if (awake[i]) { toCompact[i] = int32_t(toGlobal.size()); toGlobal.push_back(int32_t(i)); }
+		toCompact[count] = int32_t(toGlobal.size());
+		toGlobal.push_back(int32_t(count));
+	}
+	size_t compactCount() const { return toGlobal.size() - 1; }
+};
+
+// Records whose two ends both map, renumbered, plus the old-to-new record index (-1 dropped).
+size_t remapRecords(const float *in, size_t n, const Buf<int32_t> &map, Buf<float> &out,
+		Buf<int32_t> &recordMap) {
+	recordMap.assign(n, -1);
+	out.clear();
+	size_t kept = 0;
+	for (size_t c = 0; c < n; c++) {
+		const float *r = in + c * CONTACT;
+		const size_t a = size_t(r[0]), b = size_t(r[1]);
+		if (a >= map.size() || b >= map.size() || map[a] < 0 || map[b] < 0) continue;
+		recordMap[c] = int32_t(kept++);
+		out.append(r, CONTACT);
+		out[out.size() - CONTACT] = float(map[a]);
+		out[out.size() - CONTACT + 1] = float(map[b]);
+	}
+	return kept;
+}
+
+// Manifold buckets (offsets per body over fromCount + 2, then (b, first, count)) renumbered to toCount bodies.
+Buf<int32_t> remapManifolds(const int32_t *in, size_t ints, size_t fromCount, size_t toCount,
+		const Buf<int32_t> &bodyMap, const Buf<int32_t> &recordMap) {
+	Buf<int32_t> out(toCount + 2, 0);
+	if (ints < fromCount + 2 || size_t(in[fromCount + 1]) * 3 + fromCount + 2 != ints) return Buf<int32_t>();
+
+	Buf<int32_t> entries;
+	for (size_t a = 0; a < fromCount; a++) {
+		if (bodyMap[a] < 0) continue;
+		for (int32_t m = in[a]; m < in[a + 1]; m++) {
+			const int32_t *e = in + fromCount + 2 + size_t(m) * 3;
+			const int32_t b = size_t(e[0]) < bodyMap.size() ? bodyMap[size_t(e[0])] : -1;
+			const int32_t first = recordMap.empty() ? e[1] : (size_t(e[1]) < recordMap.size() ? recordMap[size_t(e[1])] : -1);
+			if (b < 0 || first < 0) continue;
+			out[size_t(bodyMap[a]) + 1]++;
+			entries.push_back(b);
+			entries.push_back(first);
+			entries.push_back(e[2]);
+		}
+	}
+	for (size_t i = 0; i <= toCount; i++) out[i + 1] += out[i];
+	out.append(entries.data(), entries.size());
+	return out;
+}
+
+Buf<int32_t> remapFloor(const int32_t *in, size_t ints, size_t fromCount, size_t toCount,
+		const Buf<int32_t> &bodyMap, const Buf<int32_t> &recordMap) {
+	Buf<int32_t> out(toCount * 2, 0);
+	if (ints < fromCount * 2) return out;
+	for (size_t i = 0; i < fromCount; i++) {
+		if (bodyMap[i] < 0 || in[i * 2 + 1] == 0) continue;
+		const int32_t first = recordMap.empty() ? in[i * 2] : (size_t(in[i * 2]) < recordMap.size() ? recordMap[size_t(in[i * 2])] : -1);
+		if (first < 0) continue;
+		out[size_t(bodyMap[i]) * 2] = first;
+		out[size_t(bodyMap[i]) * 2 + 1] = in[i * 2 + 1];
+	}
+	return out;
+}
+} // namespace
+
+extern "C" lean_obj_res cube_sleep_gather(b_lean_obj_arg state, b_lean_obj_arg records, b_lean_obj_arg floor,
+		b_lean_obj_arg manifolds, b_lean_obj_arg awake, size_t count) {
+	const SleepMap map(lean_sarray_cptr(awake), count);
+	const size_t compactCount = map.compactCount();
+	lean_object *cs = lean_alloc_sarray(sizeof(double), (compactCount + 1) * BODY, (compactCount + 1) * BODY);
+	const double *d = lean_float_array_cptr(state);
+	for (size_t c = 0; c <= compactCount; c++)
+		memcpy(lean_float_array_cptr(cs) + c * BODY, d + size_t(map.toGlobal[c]) * BODY, BODY * sizeof(double));
+	Buf<float> kept;
+	Buf<int32_t> recordMap;
+	const size_t n = lean_sarray_size(records) / (CONTACT * sizeof(float));
+	const size_t k = remapRecords(reinterpret_cast<const float *>(lean_sarray_cptr(records)), n, map.toCompact, kept, recordMap);
+	lean_object *rec = lean_alloc_sarray(1, k * CONTACT * 4, k * CONTACT * 4);
+	if (k) memcpy(lean_sarray_cptr(rec), kept.data(), k * CONTACT * 4);
+	const auto *fl = reinterpret_cast<const int32_t *>(lean_sarray_cptr(floor));
+	const auto *mf = reinterpret_cast<const int32_t *>(lean_sarray_cptr(manifolds));
+	lean_object *f = intBytes(remapFloor(fl, lean_sarray_size(floor) / 4, count, compactCount, map.toCompact, recordMap));
+	lean_object *m = intBytes(remapManifolds(mf, lean_sarray_size(manifolds) / 4, count, compactCount, map.toCompact, recordMap));
+	return pairOf(cs, pairOf(rec, pairOf(f, m)));
+}
+
+extern "C" lean_obj_res cube_sleep_scatter(lean_obj_arg state, b_lean_obj_arg compact, b_lean_obj_arg records,
+		b_lean_obj_arg floor, b_lean_obj_arg manifolds, b_lean_obj_arg awake, size_t count) {
+	const SleepMap map(lean_sarray_cptr(awake), count);
+	const size_t compactCount = map.compactCount();
+	lean_object *s = lean_is_exclusive(state) ? state : lean_copy_float_array(state);
+	double *d = lean_float_array_cptr(s);
+	const double *c = lean_float_array_cptr(compact);
+	for (size_t i = 0; i <= compactCount; i++)
+		memcpy(d + size_t(map.toGlobal[i]) * BODY, c + i * BODY, BODY * sizeof(double));
+	// A sleeper is at rest: no velocity now or last step, so it wakes without a remembered fall.
+	for (size_t i = 0; i < count; i++)
+		if (map.toCompact[i] < 0)
+			for (size_t j : {7, 8, 9, 10, 11, 12, 27, 28, 29}) d[i * BODY + j] = 0.0;
+	Buf<float> out;
+	Buf<int32_t> recordMap;
+	const size_t n = lean_sarray_size(records) / (CONTACT * sizeof(float));
+	const Buf<int32_t> toGlobal(map.toGlobal);
+	remapRecords(reinterpret_cast<const float *>(lean_sarray_cptr(records)), n, toGlobal, out, recordMap);
+	lean_object *rec = lean_alloc_sarray(1, out.size() * 4, out.size() * 4);
+	if (!out.empty()) memcpy(lean_sarray_cptr(rec), out.data(), out.size() * 4);
+	const Buf<int32_t> none;
+	const auto *fl = reinterpret_cast<const int32_t *>(lean_sarray_cptr(floor));
+	const auto *mf = reinterpret_cast<const int32_t *>(lean_sarray_cptr(manifolds));
+	lean_object *f = intBytes(remapFloor(fl, lean_sarray_size(floor) / 4, compactCount, count, toGlobal, none));
+	lean_object *m = intBytes(remapManifolds(mf, lean_sarray_size(manifolds) / 4, compactCount, count, toGlobal, none));
+	return pairOf(s, pairOf(rec, pairOf(f, m)));
 }
