@@ -171,4 +171,9 @@ def main (args : List String) : IO Unit := do
       let e := rel - Cube.relativePosition w.s i (0, 0, 0)
       deviation := max deviation (max e.x.abs (max e.y.abs e.z.abs))
   if deviation >= 0.0 then IO.println s!"\{\"deviation_um\":{deviation * 1.0e6}}"
+  -- The frame netphysd reads: its awake count, and how many cubes carry the asleep bit.
+  let frame := Cube.emit w ticks
+  let frameAwake := Cube.readU32 frame 12
+  let frameAsleep := (List.range w.count).foldl (fun n i => if Cube.readU32 frame (32 + 64 * i + 60) % 2 == 1 then n + 1 else n) 0
+  IO.println s!"\{\"frame_awake\":{frameAwake},\"frame_asleep\":{frameAsleep}}"
   IO.println s!"\{\"engine\":\"lean-avbd\",\"cubes\":{w.count},\"layout\":{layout},\"seed\":{seed},\"defect\":{defect},\"ticks\":{ticks},\"ms_mean\":{(stop - start).toFloat / 1.0e6 / ticks.toFloat},\"contacts\":{w.contactsLastStep},\"worst_dy\":{worstY},\"worst_dh\":{worstH},\"speed_max\":{speed},\"pass\":{ok},\"digest\":\"{(Cube.digest w).toNat}\"}"
