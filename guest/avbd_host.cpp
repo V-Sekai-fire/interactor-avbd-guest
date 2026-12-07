@@ -217,8 +217,11 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 	for (int j = 0; j < 10; j++) sizes[j] = 0;
 	static const int iterationOverride = environmentNumber("AVBD_ITERATIONS", 0); // spike: 0 = the engine's
 	sizes[0] = int32_t(count); sizes[1] = int32_t(contacts);
-	sizes[2] = int32_t(iterationOverride > 0 ? size_t(iterationOverride) : iterations); sizes[3] = 0;
+	// (the planted no-iterations defect, iterations 0, stays 0)
+	sizes[2] = int32_t(iterationOverride > 0 && iterations > 0 ? size_t(iterationOverride) : iterations); sizes[3] = 0;
 	sizes[4] = 4;
+	static const int symmetric = environmentNumber("AVBD_SYMMETRIC", 0);
+	sizes[9] = symmetric;
 	colour.resize(count + 2);
 	for (size_t i = 0; i < count + 2; i++) colour[i] = 0;
 	cheb.resize((count + 1) * 6);

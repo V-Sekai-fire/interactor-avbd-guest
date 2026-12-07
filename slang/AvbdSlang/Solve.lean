@@ -333,7 +333,8 @@ def pass1 (floor : Bool) (lo hi : E) : SlangStmt :=
     , let1 U "other" (sel (v "isA") (call "int" [contact (v "co" + u 1)]) (call "int" [contact (v "co")]))
     -- Bodies sweep colour by colour (block colours; all 0 = the plain index order), so the other end is not yet
     -- updated when its colour is later, or it shares the colour (then its block) and a later index.
-    , .ifThen (andE (gt (v "it") (u 0)) (if floor then .var "true" else
+    -- A backward sweep (symmetric Gauss-Seidel) follows a forward one, so every cached value is stale there.
+    , .ifThen (andE (andE (gt (v "it") (u 0)) (eq (v "backward") (u 0))) (if floor then .var "true" else
         orE (gt (colourOf (v "other")) (colourOf (v "i")))
           (andE (eq (colourOf (v "other")) (colourOf (v "i"))) (gt (v "other") (v "i")))))
         [set (v "cv") (ld3 cache (v "ci" * u 3))] (evaluateCv floor) ] ++ evaluateForce
@@ -470,6 +471,7 @@ def mainFn : SlangFunctionDecl :=
                 :: st3 body (v "i" * u 32 + u 20) (v "d0")) ] []
       , .ifThen (eq (v "phase") (u 1))
           [ let1 U "it" (call "int" [.index (v "sizes") (u 7)])
+          , let1 U "backward" (u 0)
           , let1 U "moved" (u 0)
           , forI "i" (v "lo") (v "hi") primal
           , .ifThen (eq (v "moved") (u 1)) [set (.index (v "sizes") (u 8)) (u 1)] [] ] []
@@ -483,12 +485,18 @@ def mainFn : SlangFunctionDecl :=
           [ let1 U "it" (u 0)
           , let1 U "moved" (u 1)
           , let1 F "rho" (param 8)
+          , let1 U "backward" (u 0)
           , let1 F "omega" (f 1.0)
           , forI "i" (u 0) (v "nb") (st3 cheb (v "i" * u 6) (ld3 body (v "i" * u 32))
               ++ st3 cheb (v "i" * u 6 + u 3) (ld3 body (v "i" * u 32)))
           , .whileLoop (andE (lt (v "it") (v "ni")) (eq (v "moved") (u 1)))
               [ set (v "moved") (u 0)
               , forI "i" (u 0) (v "nb") primal
+              -- Spike knob sizes[9] = 1: symmetric Gauss-Seidel, a backward sweep after the forward one.
+              , .ifThen (eq (call "int" [.index (v "sizes") (u 9)]) (u 1))
+                  [ set (v "backward") (u 1)
+                  , forI "r" (u 0) (v "nb") (let1 U "i" (v "nb" - u 1 - v "r") :: primal)
+                  , set (v "backward") (u 0) ] []
               , .ifThen (gt (v "rho") (f 0.0))
                   [ set (v "omega") (sel (eq (v "it") (u 0)) (f 1.0)
                       (sel (eq (v "it") (u 1)) (f 2.0 / (f 2.0 - v "rho" * v "rho"))

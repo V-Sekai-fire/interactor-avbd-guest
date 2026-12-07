@@ -19,3 +19,15 @@ these runs; defects 2 and 3 are caught everywhere.
 AVBD's warm start and penalty ramp are per tick, so the order-free accelerators that help VBD and XPBD do not
 buy back an iteration here. The interpreted target needs instruction-to-native translation (the JIT over the
 rules), not fewer iterations.
+
+## Later candidates (one seed each, native)
+| Knob | 8-tower | chair (55) | 125 block |
+|---|---|---|---|
+| 1 iteration, plain | 0/8 (falls 1.4 m) | 0/8 | 0/8 |
+| `AVBD_SYMMETRIC=1` (forward then backward sweep) × 1 | fails | fails | fails |
+| symmetric × 2 | passes | passes | fails, 0.68 ms (today 0.60) |
+
+Searched and not tried, because they order or weight bodies by height (they assume gravity, which the owner
+rejected): shock propagation, two-pass shock propagation (SCA 2025), Tsuda mass scaling, long-range constraints
+along support chains. A global Newton step with a sparse direct factorization is order-free but a larger build.
+`AVBD_ITERATIONS` no longer overrides planted defect 1 (iterations 0).
