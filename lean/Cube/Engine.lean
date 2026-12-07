@@ -17,6 +17,8 @@ def F_5000_0 : Float := 5000.0
 def F_0_101 : Float := 0.101
 def F_0_12 : Float := 0.12
 def F_0_201 : Float := 0.201
+-- The harness's side pitch: a cube turned by the 5 degree start jitter, moved 2 mm, still clears its neighbour.
+def F_0_222 : Float := 0.222
 def F_0_03 : Float := 0.03
 def F_0_1 : Float := 0.1
 def F_0_11 : Float := 0.11
@@ -272,8 +274,8 @@ def blockPosition (i count : Nat) : V3 :=
   let x := i % side
   let z := (i / side) % side
   let y := i / (side * side)
-  ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_201, F_0_12 + y.toFloat * F_0_22,
-   (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_201⟩
+  ⟨(x.toFloat - (side - 1).toFloat * F_0_5) * F_0_222, F_0_12 + y.toFloat * F_0_22,
+   (z.toFloat - (side - 1).toFloat * F_0_5) * F_0_222⟩
 
 /-- Layouts 5 (a tower), 6 (a cube block) and 7 (CHAIR_PERSON) for the frontier harness: 2 cm vertical gaps, so a frozen solver fails. -/
 def harnessPosition (i count layout : Nat) : V3 :=
@@ -281,7 +283,7 @@ def harnessPosition (i count layout : Nat) : V3 :=
     let (x, level, z) := CHAIR_PERSON[i]!
     -- 1 cm side gaps, so neighbouring columns (the torso and the chair back) settle without rubbing; 5 mm vertical
     -- gaps, a seated rider rather than a drop test (a frozen solver still falls through, a wide margin still floats).
-    ⟨Float.ofInt x * F_0_5 * F_0_21, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_21⟩
+    ⟨Float.ofInt x * F_0_5 * F_0_222, 0.105 + level.toFloat * 0.205, Float.ofInt z * F_0_5 * F_0_222⟩
   else if layout == 5 then ⟨F_0_0, F_0_12 + i.toFloat * F_0_22, F_0_0⟩
   else blockPosition i count
 
