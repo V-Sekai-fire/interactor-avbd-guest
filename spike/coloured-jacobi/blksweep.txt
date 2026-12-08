@@ -1,0 +1,8 @@
+K=2 it=3  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 2
+K=2 it=4  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 2
+K=4 it=3  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 3
+K=4 it=4  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 3
+K=8 it=3  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 4/8 8/8 8/8  defects 18/18 colours_max 5
+K=8 it=4  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 5
+K=16 it=3  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 4/8 8/8 8/8  defects 18/18 colours_max 8
+K=16 it=4  16f 4t 6t 8t 27b 64b: 8/8 8/8 8/8 8/8 8/8 8/8  defects 18/18 colours_max 8
