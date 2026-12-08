@@ -15,6 +15,7 @@
 #include "cube_layout.h"
 #include "fdbserver/netphys/NetphysKeys.h"
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -543,9 +544,10 @@ extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count
 			}
 		}
 	}
-	lean_object *result = lean_alloc_sarray(sizeof(double), p_count * 8, p_count * 8);
+	// 8 per cube (tracked flag, position, rotation), then each hand's speed in m/s (holdPoses drives no faster).
+	lean_object *result = lean_alloc_sarray(sizeof(double), p_count * 9, p_count * 9);
 	double *targets = lean_float_array_cptr(result);
-	memset(targets, 0, p_count * 8 * sizeof(double));
+	memset(targets, 0, p_count * 9 * sizeof(double));
 	for (size_t i = 0; i < count; i++) {
 		if (!g_hand_tracked[i])
 			continue;
@@ -555,6 +557,12 @@ extern "C" lean_obj_res cube_hold_targets(b_lean_obj_arg p_input, size_t p_count
 		for (int axis = 0; axis < 3; axis++)
 			targets[i * 8 + 1 + axis] = double(hand.positionMicrometres[axis]) / 1e6;
 		netphys_rotation_codes_to_quaternion(hand.rotationCodes, targets + i * 8 + 4);
+		double squared = 0.0;
+		for (int axis = 0; axis < 3; axis++) {
+			const double metresPerSecond = netphys_velocity_um_per_tick_from_code(hand.velocityCodes[axis]) * 1e-6 * 64.0;
+			squared += metresPerSecond * metresPerSecond;
+		}
+		targets[p_count * 8 + i] = std::sqrt(squared);
 	}
 	return result;
 }
