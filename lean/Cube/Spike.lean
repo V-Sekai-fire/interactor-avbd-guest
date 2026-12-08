@@ -3,8 +3,8 @@
 /-
 Spike `preserve`: does the resident single-island AVBD sim launch a held cube's neighbours (issue #94)?
 
-It drives a held cube with the real `Cube.driveHeld` + `Cube.step` (oracle path, `kernel := false`) and tables the
-neighbour's response against the hand speed. Two cases:
+It drives a held cube as `Cube.tick` does, with `Cube.holdPoses` as the solve's driven targets and then `Cube.step`
+(oracle path, `kernel := false`), and tables the neighbour's response against the hand speed. Two cases:
   * one touching neighbour swept horizontally at 1/3/6 m/s;
   * the #94 ground geometry: a 3x3 grid on the floor at a given pitch, centre dragged straight up at 6 m/s.
 See spike/preserve/README.md for the numbers and what they mean.
@@ -42,7 +42,7 @@ def runSweep (v : Float) (ticks : Nat) (pitch : Float := 0.205) : IO (Float × F
     let p0 := Cube.position w.s 0
     let hand := FloatArray.mk #[p0.x + v * Cube.DT, p0.y, p0.z, 1.0, 0.0, 0.0, 0.0, 0,0,0,0,0,0,0]
     w := { w with hand }
-    w := { w with s := Cube.driveHeld w 0 }
+    w := { w with targets := Cube.holdPoses w }
     w := Cube.step w
     let p1 := Cube.position w.s 1
     let p0b := Cube.position w.s 0
@@ -53,8 +53,9 @@ def runSweep (v : Float) (ticks : Nat) (pitch : Float := 0.205) : IO (Float × F
   return (peak1, p1.x, overlap)
 
 /-- A `side`×`side` ground grid at `pitch`, resting on the floor. Hold the centre cube and drag it straight UP at
-    `v` m/s (the #94 ground geometry). Returns (max neighbour peak speed, max neighbour horizontal displacement). -/
-def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Float) := do
+    `v` m/s (the #94 ground geometry). Returns (max neighbour peak speed, max neighbour horizontal displacement, the held
+    cube's final height, so a hand that never lifted it shows). -/
+def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Float × Float) := do
   let n := side * side
   let c := n / 2
   let mut w := Cube.reset n 6 0 0 false
@@ -70,9 +71,12 @@ def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Fl
   let mut disp := 0.0
   for _ in [0:ticks] do
     let p0 := Cube.position w.s c
-    let hand := FloatArray.mk #[p0.x, p0.y + v * Cube.DT, p0.z, 1.0, 0.0, 0.0, 0.0, 0,0,0,0,0,0,0]
+    -- The hand of every cube, 7 each; only the held centre's is read.
+    let mut hand := FloatArray.mk (Array.replicate (n * 7) 0.0)
+    let pose := #[p0.x, p0.y + v * Cube.DT, p0.z, 1.0, 0.0, 0.0, 0.0]
+    for k in [0:7] do hand := hand.set! (c * 7 + k) pose[k]!
     w := { w with hand }
-    w := { w with s := Cube.driveHeld w c }
+    w := { w with targets := Cube.holdPoses w }
     w := Cube.step w
     for i in [0:n] do
       if i != c then
@@ -81,7 +85,7 @@ def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Fl
         let pi := Cube.position w.s i
         let p0i := Cube.position start0 i
         disp := max disp ((pi.x - p0i.x)^2 + (pi.z - p0i.z)^2).sqrt
-  return (peak, disp)
+  return (peak, disp, (Cube.position w.s c).y)
 
 def main : IO Unit := do
   IO.println "{\"spike\":\"preserve\",\"engine\":\"lean-avbd oracle (kernel=false)\","
@@ -96,8 +100,8 @@ def main : IO Unit := do
   IO.println " \"ground_grid_centre_dragged_up\":["
   first := true
   for pitch in [0.525, 0.3, 0.21] do
-    let (peak, disp) := ← runGridDragUp 3 pitch 6.0 120
+    let (peak, disp, heldY) := ← runGridDragUp 3 pitch 6.0 120
     let sep := if first then "" else ","
-    IO.println s!"{sep}\{\"pitch_m\":{pitch},\"gap_m\":{pitch-0.2},\"hand_up_mps\":6.0,\"max_neighbour_peak_mps\":{peak},\"max_neighbour_disp_m\":{disp}}"
+    IO.println s!"{sep}\{\"pitch_m\":{pitch},\"gap_m\":{pitch-0.2},\"hand_up_mps\":6.0,\"max_neighbour_peak_mps\":{peak},\"max_neighbour_disp_m\":{disp},\"held_final_y_m\":{heldY}}"
     first := false
   IO.println " ]}"

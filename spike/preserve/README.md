@@ -4,39 +4,48 @@ Issue #94 reports a held cube dragged on the live 256-cube ground launching its 
 (cube 7777:53 at 0.53 m moved 31.7 m during a drag). The proposed cause was first-contact penalty compliance: a new
 contact starts at `PENALTY_MIN` and ramps, so the first hit sinks before it stiffens, then ejects.
 
-This spike drives a held cube with the **real engine** (`Cube.driveHeld` + `Cube.step`, oracle path
-`kernel := false`) and tables the neighbour's response against the hand speed. Build and run:
+This spike drives a held cube with the **real engine** as `Cube.tick` does (`Cube.holdPoses` as the solve's driven
+targets, then `Cube.step`; oracle path `kernel := false`) and tables the neighbour's response against the hand speed. Build and run:
 
 ```
 slang/gen.sh            # emit the kernels the host files #include
 spike/preserve/build.sh # native build + run, prints the JSON below
 ```
 
-Harness: `lean/Cube/Spike.lean`. `HOLD_MAX_SPEED = 6.0`, `DT = 1/64`, cubes 0.2 m, `MASS = 4`.
+Harness: `lean/Cube/Spike.lean`. `LIGHT_SPEED = 100`, `DT = 1/64`, cubes 0.2 m, `MASS = 4`.
 
-## Numbers (fork `netphys/hand-track` 8418597, Lean oracle)
+## Numbers (main 7a8dc0d, Lean oracle, held cube driven by `holdPoses`)
 
 One touching neighbour swept horizontally at the hand speed:
 
 | hand m/s | neighbour peak m/s | ratio | neighbour final x m | max overlap m |
 |---|---|---|---|---|
-| 1 | 0.831 | 0.83 | 1.45 | 0.000 |
-| 3 | 2.794 | 0.93 | 5.09 | 0.000 |
-| 6 | 5.781 | 0.96 | 10.55 | 0.000 |
+| 1 | 0.876 | 0.88 | 1.57 | 0.011 |
+| 3 | 2.909 | 0.97 | 5.21 | 0.042 |
+| 6 | 5.897 | 0.98 | 10.49 | 0.089 |
 
-The #94 ground geometry — a 3×3 grid on the floor, centre cube dragged straight **up** at 6 m/s:
+The #94 ground geometry — a 3×3 grid on the floor, centre dragged straight **up** at 6 m/s (the held cube ends at
+11.35 m, 0.1 + 6 × 120 / 64, so the hand did lift it):
 
 | pitch m | gap m | max neighbour peak m/s | max neighbour disp m |
 |---|---|---|---|
-| 0.525 | 0.325 | 0.061 | 0.000 |
-| 0.300 | 0.100 | 0.061 | 0.000 |
-| 0.210 | 0.010 | 0.061 | 0.000 |
+| 0.525 | 0.325 | 0.003 | 0.000 |
+| 0.300 | 0.100 | 0.003 | 0.000 |
+| 0.210 | 0.010 | 0.003 | 0.000 |
+
+Earlier numbers (fork `netphys/hand-track` 8418597, velocity-limited `driveHeld`, removed in 15689ef): the sweep gave
+ratios 0.83 / 0.93 / 0.96 with zero overlap. The grid rows then were not a drag up: the grid's hand array held one
+cube's hand for a 9-cube world, so the held centre (cube 4) read past its end.
 
 ## Finding
 
 The resident single-island AVBD sim **does not over-launch**. A swept neighbour always leaves **slower than the
-hand** (ratio < 1) with zero overlap; a dragged-up grid barely stirs its neighbours (0.06 m/s, 0 m). The
+hand** (ratio < 1); a dragged-up grid barely stirs its neighbours (0.003 m/s, 0 m). The
 penalty-floor-ejection story is **not** reproduced in the server solver.
+
+The held cube does sink into the neighbour it sweeps: up to 8.9 cm at 6 m/s. The solve places a driven body at its
+target whatever it touches, so the neighbour gives way late rather than the hand being stopped. That is the
+penetration that Spike 5035 (hidama-netphysd#85) gates at 1 mm, not a launch.
 
 So #94's "tens of metres" is not a within-island penalty bug. It lives at a **seam** — the relay / cross-island
 driven-pose path (#95, #91) — where a pose is handed across a boundary by overwriting position. Overwriting a
