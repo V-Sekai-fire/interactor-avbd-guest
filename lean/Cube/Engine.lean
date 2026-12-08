@@ -211,6 +211,8 @@ structure World where
   targets : FloatArray := FloatArray.empty
   /-- Island sleep on (the bench's AVBD_SLEEP=1, and the live world). -/
   sleep : Bool := false
+  /-- Per cube, the speed of its hand (m/s) from the hand's pushed velocity; empty when no hold sample carried it. -/
+  handSpeed : FloatArray := FloatArray.empty
 
 @[inline] def pushQ (s : FloatArray) (q : Q) : FloatArray := (((s.push q.w).push q.x).push q.y).push q.z
 
@@ -328,7 +330,7 @@ def reset (count layout : Nat) (seed : Nat := 0) (defect : Nat := 0) (kernel : B
   let gravity := if defect == 3 then -GRAVITY else GRAVITY
   let world : World := World.mk s count 0 ByteArray.empty (Array.range count) 0
     (Array.replicate count false) (Array.replicate count false) (FloatArray.mk (Array.replicate (count * 7) F_0_0))
-    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false
+    iterations margin gravity BETA PENALTY_MIN kernel ByteArray.empty ByteArray.empty (Array.replicate count 0) FloatArray.empty false FloatArray.empty
   return world
 
 /-! ## Contacts -/
@@ -727,13 +729,23 @@ def digest (w : World) : UInt64 := digestState w.s w.count.toUSize BS.toUSize
     than this; for a turn it bounds the corners' speed. A world constant we choose, not a tuning knob. -/
 def LIGHT_SPEED : Float := 100.0
 
-/-- The pose a held cube is driven to this tick: the hand, reached no faster than light. The solve projects it out
-    of contact (the driven body's inertial target, no gravity). 8 per cube, empty when none is held. -/
+/-- A held cube is driven toward its hand no faster than HOLD_LEAD times the hand's own speed, and at least
+    HOLD_MIN_SPEED (m/s). A hand that jumps without moving (the page's grab onto its drag plane, a lost push) is then
+    followed, not thrown: driven at light speed, the cube swept its neighbours away at tens of m/s
+    (hidama-netphysd#94, spike/drag-launch). -/
+def HOLD_LEAD : Float := 1.25
+def HOLD_MIN_SPEED : Float := 3.0
+
+/-- The pose a held cube is driven to this tick: the hand, reached no faster than the hand moves (HOLD_LEAD,
+    HOLD_MIN_SPEED) or, with no hand speed, than light. The solve projects it out of contact (the driven body's
+    inertial target, no gravity). 8 per cube, empty when none is held. -/
 def holdPoses (w : World) : FloatArray := Id.run do
-  let reach := LIGHT_SPEED * DT
   let mut out := FloatArray.mk (Array.replicate (w.count * 8) F_0_0)
   for i in [0:w.count] do
     if w.held[i]! then
+      let speed := if w.handSpeed.size == w.count then
+        min LIGHT_SPEED (max (HOLD_LEAD * w.handSpeed.get! i) HOLD_MIN_SPEED) else LIGHT_SPEED
+      let reach := speed * DT
       let o := i * BS
       let s := w.s
       let here := rd3 s (o + CELL) + rd3 s o
@@ -819,6 +831,9 @@ def tick (w : World) (input : ByteArray) : World := Id.run do
   let mut w := { w with forced := Array.replicate w.count false, held := Array.replicate w.count false }
   -- netphysd's hold samples: the hand each tracked cube follows this tick, dead-reckoned between pushes.
   let targets := holdTargets input w.count.toUSize
+  -- After the 8 per cube: each hand's speed (m/s), from its pushed velocity.
+  if targets.size == w.count * 9 then
+    w := { w with handSpeed := FloatArray.mk ((Array.range w.count).map (fun i => targets[w.count * 8 + i]!)) }
   let mut tracked := false
   for i in [0:w.count] do
     if targets[i * 8]! == F_1_0 then
