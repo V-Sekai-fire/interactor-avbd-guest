@@ -3,7 +3,7 @@
 /-
 Spike `preserve`: does the resident single-island AVBD sim launch a held cube's neighbours (issue #94)?
 
-It drives a held cube as `Cube.tick` does, with `Cube.holdPoses` as the solve's driven targets and then `Cube.step`
+It drives a held cube as `Cube.tick` does, with `Cube.holdPoses` as the solve's driven targets, then `Cube.seedDriven` and `Cube.step`
 (oracle path, `kernel := false`), and tables the neighbour's response against the hand speed. Two cases:
   * one touching neighbour swept horizontally at 1/3/6 m/s;
   * the #94 ground geometry: a 3x3 grid on the floor at a given pitch, centre dragged straight up at 6 m/s.
@@ -42,7 +42,7 @@ def runSweep (v : Float) (ticks : Nat) (pitch : Float := 0.205) : IO (Float × F
     let p0 := Cube.position w.s 0
     let hand := FloatArray.mk #[p0.x + v * Cube.DT, p0.y, p0.z, 1.0, 0.0, 0.0, 0.0, 0,0,0,0,0,0,0]
     w := { w with hand }
-    w := { w with targets := Cube.holdPoses w }
+    w := Cube.seedDriven { w with targets := Cube.holdPoses w }
     w := Cube.step w
     let p1 := Cube.position w.s 1
     let p0b := Cube.position w.s 0
@@ -76,7 +76,7 @@ def runGridDragUp (side : Nat) (pitch v : Float) (ticks : Nat) : IO (Float × Fl
     let pose := #[p0.x, p0.y + v * Cube.DT, p0.z, 1.0, 0.0, 0.0, 0.0]
     for k in [0:7] do hand := hand.set! (c * 7 + k) pose[k]!
     w := { w with hand }
-    w := { w with targets := Cube.holdPoses w }
+    w := Cube.seedDriven { w with targets := Cube.holdPoses w }
     w := Cube.step w
     for i in [0:n] do
       if i != c then

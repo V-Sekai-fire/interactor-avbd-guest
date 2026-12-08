@@ -5,7 +5,7 @@ Issue #94 reports a held cube dragged on the live 256-cube ground launching its 
 contact starts at `PENALTY_MIN` and ramps, so the first hit sinks before it stiffens, then ejects.
 
 This spike drives a held cube with the **real engine** as `Cube.tick` does (`Cube.holdPoses` as the solve's driven
-targets, then `Cube.step`; oracle path `kernel := false`) and tables the neighbour's response against the hand speed. Build and run:
+targets, then `Cube.seedDriven` and `Cube.step`; oracle path `kernel := false`) and tables the neighbour's response against the hand speed. Build and run:
 
 ```
 slang/gen.sh            # emit the kernels the host files #include
@@ -20,9 +20,9 @@ One touching neighbour swept horizontally at the hand speed:
 
 | hand m/s | neighbour peak m/s | ratio | neighbour final x m | max overlap m |
 |---|---|---|---|---|
-| 1 | 0.876 | 0.88 | 1.57 | 0.011 |
-| 3 | 2.909 | 0.97 | 5.21 | 0.042 |
-| 6 | 5.897 | 0.98 | 10.49 | 0.089 |
+| 1 | 0.849 | 0.85 | 1.57 | 0.000 |
+| 3 | 2.856 | 0.95 | 5.22 | 0.000 |
+| 6 | 5.884 | 0.98 | 10.53 | 0.001 |
 
 The #94 ground geometry — a 3×3 grid on the floor, centre dragged straight **up** at 6 m/s (the held cube ends at
 11.35 m, 0.1 + 6 × 120 / 64, so the hand did lift it):
@@ -43,14 +43,17 @@ The resident single-island AVBD sim **does not over-launch**. A swept neighbour 
 hand** (ratio < 1); a dragged-up grid barely stirs its neighbours (0.003 m/s, 0 m). The
 penalty-floor-ejection story is **not** reproduced in the server solver.
 
-The held cube does sink into the neighbour it sweeps: up to 8.9 cm at 6 m/s. The solve places a driven body at its
-target whatever it touches, so the neighbour gives way late rather than the hand being stopped. That is the
-penetration that Spike 5035 (hidama-netphysd#85) gates at 1 mm, not a launch.
+A run without `Cube.seedDriven` (#14's port) let the held cube sink 1-9 cm into the neighbour and tunnel through it at
+20 m/s and up: the broadphase did not see the sweep. With it, as `tick` runs, the overlap is 1 mm at most.
 
-So #94's "tens of metres" is not a within-island penalty bug. It lives at a **seam** — the relay / cross-island
-driven-pose path (#95, #91) — where a pose is handed across a boundary by overwriting position. Overwriting a
-position and letting the next step differentiate it into velocity is where the launch is born. This makes #94 and
-#95 the same realism failure.
+What this spike did not test is a hand faster than 6 m/s or a hand that jumps. `spike/drag-launch` replays a recorded
+live drag: the page's grab puts the hand 2.6 m from the cube, the cube was driven there at light speed, and that
+launch, inside one island, is #94.
+
+So #94's "tens of metres" is not a penalty bug at hand speeds up to 6 m/s. **Superseded (2026-12-08):** this spike
+placed #94 at a cross-island seam, but `spike/drag-launch` reproduces it inside one island. The cause is the hold:
+the page's grab puts the hand 2.6 m from the cube, and the cube was driven there at light speed (1.56 m a tick)
+through its neighbours. Whether a seam launches as well (#95) is not tested here.
 
 ## Realistic fix (design, for the follow-up PRs)
 
