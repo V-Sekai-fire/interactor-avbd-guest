@@ -45,9 +45,9 @@ jobs:
 
       - name: The native bench, the same Lean engine and kernels
         run: |
-          # shellcheck disable=SC2016 # expanded inside the devshell
           mkdir -p "$RUNNER_TEMP/native" && cp -r lean/Cube "$RUNNER_TEMP/native/"
           cd "$RUNNER_TEMP/native"
+          # shellcheck disable=SC2016 # expanded inside the devshell
           nix develop "$GITHUB_WORKSPACE" --command sh -c \
             'LEAN=$(cd "$GITHUB_WORKSPACE/lean" && dirname "$(dirname "$(elan which lean)")") NETPHYS_SOURCE="$DEPS/netphys" bash "$GITHUB_WORKSPACE/guest/build-native.sh"'
           cp bench "$GITHUB_WORKSPACE/bench"
