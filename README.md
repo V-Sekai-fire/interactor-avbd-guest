@@ -27,4 +27,18 @@ FlowRV instructions per tick, all cubes awake, the same scenes and probe for bot
 | 125 (6) | 8,762,028 | 14,541,536 | 0.60 |
 | 216 (6) | 16,065,089 | 27,534,956 | 0.58 |
 
-The build scripts still point at the author's desk paths.
+## Build
+
+In the nix devshell (`nix develop .`), with the pinned siblings:
+
+```sh
+git clone https://github.com/V-Sekai-fire/repository-riscv64-sysroot deps/repository-riscv64-sysroot
+git clone https://github.com/V-Sekai-fire/interactor-lean-guest deps/interactor-lean-guest
+sh tools/fetch-netphys-headers.sh deps/netphys
+sh tools/build-guest.sh deps/repository-riscv64-sysroot deps/interactor-lean-guest deps/netphys   # build/rv64/cube.elf
+```
+
+`tools/build-guest.sh` emits the kernels (`slang/gen.sh`) and builds `guest/CMakeLists.txt`, which takes the Lean
+runtime from interactor-lean-guest. `tools/gate.sh` runs the frontier and translation gates against a native
+`bench` (`guest/build-native.sh`). CI (`.github/workflows/guest.yml`) does all of this on every pull request and
+publishes a draft release from main. `guest/build-scratch.sh` is the older desk build, with the author's paths.

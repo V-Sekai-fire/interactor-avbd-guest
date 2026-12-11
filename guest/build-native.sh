@@ -12,7 +12,7 @@ mkdir -p ir/Cube
 LEAN_PATH=ir $L/bin/lean -o ir/Cube/Engine.olean -c ir/Cube/Engine.c Cube/Engine.lean
 LEAN_PATH=ir $L/bin/lean -o ir/Cube/Bench.olean -c ir/Cube/Bench.c Cube/Bench.lean
 for f in avbd_host avbd_contacts_host; do
-	clang++ -std=c++17 -O2 -mfma -ffp-contract=off -fno-exceptions -fno-rtti -I"$SLANG_INCLUDE" -I"$NETPHYS_SOURCE" -I$L/include \
+	clang++ -std=c++17 -O2 -fPIC -mfma -ffp-contract=off -fno-exceptions -fno-rtti -I"$SLANG_INCLUDE" -I"$NETPHYS_SOURCE" -I$L/include \
 		-c "$G/$f.cpp" -o "$f.native.o"
 done
 $L/bin/leanc -O3 -ffp-contract=off -o bench ir/Cube/Engine.c ir/Cube/Bench.c avbd_host.native.o avbd_contacts_host.native.o
