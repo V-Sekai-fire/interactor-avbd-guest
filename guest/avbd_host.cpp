@@ -528,7 +528,16 @@ extern "C" lean_obj_res cube_avbd_solve(lean_obj_arg state, lean_obj_arg records
 		}
 		for (int j = 0; j < 6; j++) b[cube_layout::START_ROTATION + j] = b[cube_layout::ROTATION + j];
 		for (int j = 0; j < 3; j++) b[j] = b[j] + double(k[j]);
-		for (int j = 0; j < 6; j++) b[cube_layout::ROTATION + j] = double(k[3 + j]);
+		// The kernel's float basis, made orthonormal again in double (Gram-Schmidt), so the state and the
+		// emitted rotation stay in SO(3) to double precision.
+		double c0[3], c1[3];
+		for (int j = 0; j < 3; j++) { c0[j] = double(k[3 + j]); c1[j] = double(k[6 + j]); }
+		const double n0 = 1.0 / std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+		for (int j = 0; j < 3; j++) c0[j] *= n0;
+		const double along = c0[0] * c1[0] + c0[1] * c1[1] + c0[2] * c1[2];
+		for (int j = 0; j < 3; j++) c1[j] -= c0[j] * along;
+		const double n1 = 1.0 / std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+		for (int j = 0; j < 3; j++) { b[cube_layout::ROTATION + j] = c0[j]; b[cube_layout::ROTATION + 3 + j] = c1[j] * n1; }
 		for (int j = 0; j < 6; j++) b[cube_layout::VELOCITY + j] = double(k[29 + j]);
 		cube_layout::carry(b);
 	}

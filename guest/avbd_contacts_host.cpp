@@ -273,7 +273,8 @@ extern "C" uint64_t cube_digest(b_lean_obj_arg state, size_t count, size_t strid
 	uint64_t hash = 0x9e3779b97f4a7c15ull;
 	for (size_t i = 0; i < count; i++)
 	{
-		for (size_t k = 0; k < 13; k++) {
+		// Position, rotation basis, velocity and spin: the whole moving state of the body.
+		for (size_t k = 0; k < cube_layout::SPIN + 3; k++) {
 			uint64_t bits;
 			memcpy(&bits, d + i * stride + k, 8);
 			hash = cube_mix(hash, bits);
@@ -310,8 +311,8 @@ static void basisToQuaternion(const double *c0, const double *c1, double *q) {
 		const double s = 2.0 * std::sqrt(1.0 + m22 - m00 - m11);
 		w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
 	}
-	const double sign = w < 0 ? -1.0 : 1.0;
-	q[0] = w * sign; q[1] = x * sign; q[2] = y * sign; q[3] = z * sign;
+	const double scale = (w < 0 ? -1.0 : 1.0) / std::sqrt(w * w + x * x + y * y + z * z);
+	q[0] = w * scale; q[1] = x * scale; q[2] = y * scale; q[3] = z * scale;
 }
 
 extern "C" lean_obj_res cube_emit_bodies(lean_obj_arg bytes, b_lean_obj_arg state, size_t count, size_t stride,
