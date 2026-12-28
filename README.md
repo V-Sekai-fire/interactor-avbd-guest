@@ -33,6 +33,12 @@ FlowRV instructions per tick, all cubes awake, the same scenes and probe for bot
 
 ## Build and run
 
+```sh
+tools/build.sh --out build
+```
+
+This writes the ELF with a list of the commits it was built against and the licences of what is linked into it. It runs in the nix devshell and reads the siblings from `deps/` or `DEPS`.
+
 In the nix devshell (`nix develop .`), with the pinned siblings:
 
 ```sh
