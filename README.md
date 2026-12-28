@@ -5,6 +5,10 @@ Rigid-cube physics with Augmented Vertex Block Descent (AVBD, Giles et al. 2025,
 records and the primal-dual solve, are Lean-authored Slang kernels (`slang/AvbdSlang`) that `slangc` turns into
 C++, compiled for RV64 and run as a guest on the FlowRV interpreter.
 
+## What it is for
+
+It steps the rigid cubes of the netphysd cube sandbox, bit for bit the same wherever the scene is.
+
 - `lean/Cube/Engine.lean`: the world, the broadphase sweep and islands, and the step.
 - `slang/AvbdSlang/Contacts.lean`: cube-cube and floor narrowphase, and contact records (anchors, warm start, basis, Jacobians).
 - `slang/AvbdSlang/Solve.lean`: the AVBD primal and dual sweeps.
@@ -27,7 +31,7 @@ FlowRV instructions per tick, all cubes awake, the same scenes and probe for bot
 | 125 (6) | 8,762,028 | 14,541,536 | 0.60 |
 | 216 (6) | 16,065,089 | 27,534,956 | 0.58 |
 
-## Build
+## Build and run
 
 In the nix devshell (`nix develop .`), with the pinned siblings:
 
@@ -42,3 +46,11 @@ sh tools/build-guest.sh deps/repository-riscv64-sysroot deps/interactor-lean-gue
 runtime from interactor-lean-guest. `tools/gate.sh` runs the frontier and translation gates against a native
 `bench` (`guest/build-native.sh`). CI (`.github/workflows/guest.yml`) does all of this on every pull request and
 publishes a draft release from main. `guest/build-scratch.sh` is the older desk build, with the author's paths.
+
+## Status
+
+The `guest` workflow builds `cube.elf` on every pull request, runs the gates and drafts a release from `main`.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

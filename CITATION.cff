@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "interactor-avbd-guest"
+abstract: "Rigid-cube physics with Augmented Vertex Block Descent (AVBD, Giles et al. 2025, after avbd-demo3d), written in Lean 4. The hot loops, the contact records and the primal-dual solve, are Lean-authored Slang kernels (slang/AvbdSlang) that slangc turns into C++, compiled for RV64 and run as a guest on the FlowRV interpreter."
+type: software
+authors:
+  - family-names: "Lee"
+    given-names: "K. S. Ernest (iFire)"
+license: MIT
+repository-code: "https://github.com/V-Sekai-fire/interactor-avbd-guest"
